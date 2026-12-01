@@ -1,0 +1,173 @@
+# ============================================================
+# Employee Management Platform - Root .gitignore
+# ============================================================
+
+# ----------------------------
+# Environment variables / secrets
+# ----------------------------
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+secrets/
+credentials/
+.aws/
+**/secrets.auto.tfvars
+**/*secret*.tfvars
+**/*credentials*.tfvars
+
+# ----------------------------
+# Node.js / JavaScript
+# ----------------------------
+node_modules/
+**/node_modules/
+.npm/
+.pnpm-store/
+.yarn/cache/
+.yarn/unplugged/
+.yarn/build-state.yml
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+lerna-debug.log*
+*.tsbuildinfo
+
+# Build outputs
+dist/
+build/
+.next/
+.nuxt/
+.output/
+coverage/
+.nyc_output/
+storybook-static/
+.vite/
+.cache/
+.parcel-cache/
+.turbo/
+
+# ----------------------------
+# Runtime logs and temporary files
+# ----------------------------
+logs/
+*.log
+*.pid
+*.pid.lock
+pids/
+*.seed
+*.tmp
+*.temp
+tmp/
+temp/
+
+# ----------------------------
+# Terraform
+# ----------------------------
+.terraform/
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfstate.backup
+*.tfplan
+*.plan
+crash.log
+crash.*.log
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+!*.tfvars.sample
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+
+# NOTE:
+# Keep Terraform source files, .terraform.lock.hcl, and safe example
+# variable files under version control.
+# Commit environment tfvars only if they contain non-sensitive values.
+# Never commit state files, saved plans, credentials, or secrets.
+
+# ----------------------------
+# Docker / local container data
+# ----------------------------
+.docker/
+docker-data/
+docker-volumes/
+**/postgres-data/
+**/db-data/
+
+# ----------------------------
+# Python (scripts / tooling)
+# ----------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+.venv/
+venv/
+env/
+ENV/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+htmlcov/
+
+# ----------------------------
+# Test / coverage / reports
+# ----------------------------
+test-results/
+playwright-report/
+.nyc_output/
+junit.xml
+*.lcov
+
+# ----------------------------
+# Jenkins / CI local files
+# ----------------------------
+.jenkins/
+jenkins_home/
+secrets.yml
+ansible-vault-password-file
+
+# ----------------------------
+# IDEs and editors
+# ----------------------------
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.project
+.classpath
+.settings/
+
+# ----------------------------
+# Operating systems
+# ----------------------------
+.DS_Store
+.AppleDouble
+.LSOverride
+Thumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# ----------------------------
+# Generated archives and artifacts
+# ----------------------------
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.7z
+*.rar
+artifacts/
+generated/
