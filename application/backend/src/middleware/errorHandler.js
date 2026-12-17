@@ -1,0 +1,66 @@
+import { AppError } from '../utils/AppError.js';
+import { sendError } from '../utils/response.js';
+import { ERROR_CODES } from '../constants/errorCodes.js';
+import { HTTP_STATUS } from '../constants/httpStatus.js';
+import logger from '../utils/logger.js';
+import config from '../config/index.js';
+
+/**
+ * Centralized error handler.
+ *
+ * Maps AppError → its own status/code, body-parser errors → 400/413,
+ * everything else → 500 INTERNAL_ERROR.
+ *
+ * In production, 500 responses use a generic message; stack traces are
+ * never sent in any environment (logged only).
+ */
+// eslint-disable-next-line no-unused-vars
+export function errorHandler(err, req, res, next) {
+  const requestId = req.requestId;
+
+  // Malformed JSON body (body-parser / express.json)
+  if (err.type === 'entity.parse.failed') {
+    return sendError(res, {
+      status: HTTP_STATUS.BAD_REQUEST,
+      code: ERROR_CODES.VALIDATION_ERROR,
+      message: 'Invalid JSON in request body',
+      requestId,
+    });
+  }
+
+  // Body too large (body-parser / express.json)
+  if (err.type === 'entity.too.large' || err.status === 413) {
+    return sendError(res, {
+      status: HTTP_STATUS.PAYLOAD_TOO_LARGE,
+      code: ERROR_CODES.PAYLOAD_TOO_LARGE,
+      message: 'Request body exceeds the allowed size limit',
+      requestId,
+    });
+  }
+
+  // Known application errors
+  if (err instanceof AppError) {
+    return sendError(res, {
+      status: err.status,
+      code: err.code,
+      message: err.message,
+      details: err.details ?? undefined,
+      requestId,
+    });
+  }
+
+  // Unexpected errors — log full details, return generic response
+  logger.error({ err, requestId }, 'Unexpected server error');
+
+  const message =
+    config.NODE_ENV === 'production'
+      ? 'An unexpected error occurred'
+      : (err.message ?? 'An unexpected error occurred');
+
+  return sendError(res, {
+    status: HTTP_STATUS.INTERNAL_SERVER_ERROR,
+    code: ERROR_CODES.INTERNAL_ERROR,
+    message,
+    requestId,
+  });
+}
