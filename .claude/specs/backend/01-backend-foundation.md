@@ -13,7 +13,7 @@ Create the runnable, tested Express application skeleton in `application/backend
 - As a developer, I can start the API locally with one command and see it respond.
 - As a developer, I can add a feature by following fixed layer, response, error and validation conventions.
 - As DevOps, I can point an ALB/ECS health check at a stable endpoint and read structured JSON logs.
-
+    
 ## 4. Functional requirements
 FR1. Express app is built by `createApp()` in `app.js` (no listening) and started by `server.js`, so tests use Supertest without a port.
 FR2. Config is read once from environment (dotenv locally), validated at startup, exported as a frozen object. Invalid or missing required config aborts startup with a clear message that does not print secret values.
