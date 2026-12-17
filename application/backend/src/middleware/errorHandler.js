@@ -1,4 +1,5 @@
 import { AppError } from '../utils/AppError.js';
+import { mapPrismaError } from '../utils/prismaErrors.js';
 import { sendError } from '../utils/response.js';
 import { ERROR_CODES } from '../constants/errorCodes.js';
 import { HTTP_STATUS } from '../constants/httpStatus.js';
@@ -9,7 +10,7 @@ import config from '../config/index.js';
  * Centralized error handler.
  *
  * Maps AppError → its own status/code, body-parser errors → 400/413,
- * everything else → 500 INTERNAL_ERROR.
+ * Prisma errors → safe mapped responses, everything else → 500 INTERNAL_ERROR.
  *
  * In production, 500 responses use a generic message; stack traces are
  * never sent in any environment (logged only).
@@ -45,6 +46,18 @@ export function errorHandler(err, req, res, next) {
       code: err.code,
       message: err.message,
       details: err.details ?? undefined,
+      requestId,
+    });
+  }
+
+  // Prisma errors — map to safe, non-leaking responses
+  const prismaError = mapPrismaError(err);
+  if (prismaError) {
+    return sendError(res, {
+      status: prismaError.status,
+      code: prismaError.code,
+      message: prismaError.message,
+      details: prismaError.details ?? undefined,
       requestId,
     });
   }

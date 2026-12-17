@@ -3,7 +3,9 @@
   "version": "1.0.0",
   "description": "Employee Management Platform — Backend API",
   "type": "module",
-  "engines": { "node": ">=24.0.0" },
+  "engines": {
+    "node": ">=24.0.0"
+  },
   "main": "src/server.js",
   "scripts": {
     "dev": "node --watch src/server.js",
@@ -13,9 +15,20 @@
     "test:coverage": "vitest run --coverage",
     "lint": "eslint src/",
     "format": "prettier --write src/ tests/",
-    "format:check": "prettier --check src/ tests/"
+    "format:check": "prettier --check src/ tests/",
+    "db:generate": "prisma generate",
+    "db:migrate": "prisma migrate dev",
+    "db:migrate:deploy": "prisma migrate deploy",
+    "db:seed": "node prisma/seed.js",
+    "db:reset": "prisma migrate reset --force",
+    "db:test:setup": "prisma migrate deploy"
+  },
+  "prisma": {
+    "seed": "node prisma/seed.js"
   },
   "dependencies": {
+    "@prisma/client": "^5.22.0",
+    "bcryptjs": "^3.0.3",
     "cors": "^2.8.5",
     "dotenv": "^16.0.0",
     "express": "^5.0.0",
@@ -31,6 +44,7 @@
     "eslint-config-prettier": "^9.0.0",
     "globals": "^15.0.0",
     "prettier": "^3.0.0",
+    "prisma": "^5.22.0",
     "supertest": "^7.0.0",
     "vitest": "^2.0.0"
   }
