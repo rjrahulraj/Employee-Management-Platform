@@ -18,6 +18,9 @@ describe('config (AC4, AC5)', () => {
     'TRUST_PROXY',
     'BODY_LIMIT',
     'SHUTDOWN_TIMEOUT_MS',
+    // DATABASE_URL is required since spec 02; include it so tests can control it cleanly
+    'DATABASE_URL',
+    'BCRYPT_ROUNDS',
   ];
 
   let savedEnv = {};
@@ -29,6 +32,9 @@ describe('config (AC4, AC5)', () => {
       savedEnv[key] = process.env[key];
       delete process.env[key];
     });
+    // DATABASE_URL is required since spec 02. Set a valid test-DB default so
+    // existing tests that don't explicitly set DATABASE_URL still load the config.
+    process.env.DATABASE_URL = 'postgresql://postgres:postgres@localhost:5432/emp_dev_test';
     vi.resetModules();
     vi.doMock('dotenv', () => ({ default: { config: vi.fn() } }));
   });
