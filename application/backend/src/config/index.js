@@ -37,11 +37,56 @@ const envSchema = z
           'DATABASE_URL must be a valid PostgreSQL connection string (postgresql:// or postgres://)',
       }),
     BCRYPT_ROUNDS: z.coerce.number().int().min(10).max(15).default(12),
+
+    // --- Authentication (Feature 03) ---
+    JWT_ACCESS_SECRET: z
+      .string()
+      .min(32, 'JWT_ACCESS_SECRET must be at least 32 characters')
+      .refine((val) => val !== PLACEHOLDER_JWT_ACCESS_SECRET, {
+        message: 'JWT_ACCESS_SECRET must not be the placeholder value from .env.example',
+      }),
+    JWT_ISSUER: z.string().min(1, 'JWT_ISSUER must not be empty').default('employee-platform-api'),
+    JWT_AUDIENCE: z
+      .string()
+      .min(1, 'JWT_AUDIENCE must not be empty')
+      .default('employee-platform-web'),
+    ACCESS_TOKEN_TTL: z
+      .string()
+      .default('15m')
+      .refine((val) => /^\d+[smh]$/.test(val), {
+        message: 'ACCESS_TOKEN_TTL must match <n>s|m|h (e.g. "15m")',
+      })
+      .refine((val) => accessTokenTtlSeconds(val) >= 60 && accessTokenTtlSeconds(val) <= 3600, {
+        message: 'ACCESS_TOKEN_TTL must be between 60 seconds and 3600 seconds (1 hour)',
+      }),
+    REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(30).default(7),
+    ACCESS_COOKIE_NAME: z.string().min(1).default('accessToken'),
+    REFRESH_COOKIE_NAME: z.string().min(1).default('refreshToken'),
+    COOKIE_SECURE: z.string().optional(),
+    COOKIE_SAME_SITE: z.enum(['strict', 'lax']).default('strict'),
   })
   .transform((data) => ({
     ...data,
     LOG_LEVEL: data.LOG_LEVEL ?? (data.NODE_ENV === 'test' ? 'silent' : 'info'),
+    COOKIE_SECURE:
+      data.COOKIE_SECURE !== undefined
+        ? data.COOKIE_SECURE === 'true'
+        : data.NODE_ENV === 'production',
   }));
+
+// Stock placeholder value shipped in .env.example; rejected even though it is long enough.
+const PLACEHOLDER_JWT_ACCESS_SECRET =
+  'REPLACE_WITH_YOUR_OWN_SECRET_REPLACE_WITH_YOUR_OWN_SECRET_VALUE';
+
+// Converts an ACCESS_TOKEN_TTL string like "15m" into whole seconds for bounds checking.
+function accessTokenTtlSeconds(value) {
+  const match = /^(\d+)([smh])$/.exec(value);
+  if (!match) return NaN;
+  const amount = Number(match[1]);
+  const unit = match[2];
+  const multiplier = unit === 's' ? 1 : unit === 'm' ? 60 : 3600;
+  return amount * multiplier;
+}
 
 function getDatabaseName(url) {
   try {

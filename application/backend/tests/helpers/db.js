@@ -28,9 +28,10 @@ function assertTestDatabase() {
  */
 export async function resetDb() {
   assertTestDatabase();
-  // Truncate in reverse FK order: audit_logs and employees first (FK dependents), then users and departments
+  // Truncate in reverse FK order: refresh_tokens, audit_logs and employees first
+  // (FK dependents), then users and departments
   await prisma.$executeRawUnsafe(
-    'TRUNCATE TABLE audit_logs, employees, users, departments RESTART IDENTITY CASCADE',
+    'TRUNCATE TABLE refresh_tokens, audit_logs, employees, users, departments RESTART IDENTITY CASCADE',
   );
 }
 

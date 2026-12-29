@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { api } from '../helpers/app.js';
+import { CSRF_HEADER } from '../helpers/auth.js';
 
 /**
  * Integration tests for the 404 handler (AC3).
@@ -51,13 +52,15 @@ describe('404 Not Found handler', () => {
   });
 
   it('returns 404 for an unknown POST route', async () => {
-    const res = await api.post('/api/v1/nonexistent').send({ foo: 'bar' });
+    // Feature 03's csrfProtection runs before routing, so a mutating request
+    // must carry the CSRF header to reach the notFound handler at all.
+    const res = await api.post('/api/v1/nonexistent').set(CSRF_HEADER).send({ foo: 'bar' });
 
     expect(res.status).toBe(404);
   });
 
   it('returns NOT_FOUND code for an unknown POST route', async () => {
-    const res = await api.post('/api/v1/nonexistent').send({ foo: 'bar' });
+    const res = await api.post('/api/v1/nonexistent').set(CSRF_HEADER).send({ foo: 'bar' });
 
     expect(res.body.error.code).toBe('NOT_FOUND');
   });

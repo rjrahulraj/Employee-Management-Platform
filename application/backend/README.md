@@ -17,6 +17,8 @@ Express.js REST API. Part of the Employee Management Platform.
 | prisma | 8.x |
 | @prisma/client | 7.x |
 | bcryptjs | 3.x |
+| jose | 5.10.0 |
+| cookie-parser | 1.4.7 |
 | vitest | 2.1.9 |
 | supertest | 7.3.2 |
 
@@ -94,12 +96,51 @@ All variables are documented in `.env.example`. Copy it to `.env` for local deve
 | `SHUTDOWN_TIMEOUT_MS` | No | `10000` | Milliseconds before forced exit on shutdown |
 | `DATABASE_URL` | **Yes** | — | PostgreSQL connection string (`postgresql://...`) |
 | `BCRYPT_ROUNDS` | No | `12` | bcrypt work factor for password hashing (10–15) |
+| `JWT_ACCESS_SECRET` | **Yes** | — | HS256 signing secret for access tokens; at least 32 bytes, never the `.env.example` placeholder |
+| `JWT_ISSUER` | No | `employee-platform-api` | `iss` claim on access tokens |
+| `JWT_AUDIENCE` | No | `employee-platform-web` | `aud` claim on access tokens |
+| `ACCESS_TOKEN_TTL` | No | `15m` | Access-token lifetime, `<n>s\|m\|h`, between 60s and 1h |
+| `REFRESH_TOKEN_TTL_DAYS` | No | `7` | Absolute refresh-token session lifetime in days (1–30) |
+| `ACCESS_COOKIE_NAME` | No | `accessToken` | Name of the access-token cookie |
+| `REFRESH_COOKIE_NAME` | No | `refreshToken` | Name of the refresh-token cookie |
+| `COOKIE_SECURE` | No | `true` in production, else `false` | Sets the cookie `Secure` attribute |
+| `COOKIE_SAME_SITE` | No | `strict` | Cookie `SameSite`; `strict` or `lax` only (`none` is rejected) |
 
 **Security notes:**
 - Never commit `.env` or `.env.test` (both are git-ignored).
 - `CORS_ORIGINS=*` is rejected in production at startup.
 - In test mode, `DATABASE_URL` must target a database whose name ends with `_test`.
 - No secrets belong in `.env.example`; it contains only safe placeholder values.
+
+## Authentication and Authorization (Feature 03)
+
+Both the access token (JWT, 15 min default) and the refresh token (opaque,
+256-bit, rotating) travel as **HttpOnly cookies** — never in response
+bodies or JS-readable storage. The access cookie is scoped to `/`; the
+refresh cookie is scoped to `/api/v1/auth` so it is only ever sent to the
+refresh/logout endpoints (added in Feature 04). Only the SHA-256 hash of a
+refresh token is ever persisted (`refresh_tokens` table); rotating a token
+revokes the old one and links it to its successor, and reuse of an
+already-rotated or revoked token revokes its entire family, forcing
+re-login.
+
+- `authenticate` reads the access cookie only (the `Authorization` header is
+  ignored) and loads the current user fresh from the DB on every request, so
+  role or status changes apply immediately without re-login.
+- `authorizeRoles(...roles)` enforces role-based access; calling it with no
+  roles or an unknown role throws at setup time (fail closed).
+- `csrfProtection` requires a custom `X-Requested-With: XMLHttpRequest`
+  header on every unsafe-method (`POST`/`PUT`/`PATCH`/`DELETE`) request, and
+  — when an `Origin` header is present — that it match the API's own origin
+  or be listed in `CORS_ORIGINS`. The frontend must send this header plus
+  `credentials: include` on every mutating request. Feature 04+ mutating
+  routers must mount `csrfProtection` as their own first middleware (it is
+  deliberately not mounted as blanket `/api/v1` middleware in
+  `src/routes/index.js`, which would otherwise turn unmatched routes into
+  403s instead of 404s).
+- For local development with a separate frontend origin (e.g. the Vite dev
+  server), set `CORS_ORIGINS` to that origin (and `CORS_CREDENTIALS=true`)
+  so both CORS and the CSRF origin check pass.
 
 ## Migration Rules
 

@@ -9,10 +9,12 @@ export default defineConfig({
     // Allow 15 s for tests that deliberately simulate a 2-second timeout through the HTTP stack.
     testTimeout: 15000,
     // Top-level env ensures DATABASE_URL is available to globalSetup and all test workers
+    // JWT_ACCESS_SECRET is a synthetic test-only fixture (Feature 03), never a real secret.
     env: {
       NODE_ENV: 'test',
       LOG_LEVEL: 'silent',
       DATABASE_URL: 'postgresql://postgres:postgres@localhost:5433/emp_dev_test',
+      JWT_ACCESS_SECRET: 'vitest-synthetic-test-only-secret-32bytes!!',
     },
     projects: [
       {
@@ -24,6 +26,7 @@ export default defineConfig({
             NODE_ENV: 'test',
             LOG_LEVEL: 'silent',
             DATABASE_URL: 'postgresql://postgres:postgres@localhost:5433/emp_dev_test',
+            JWT_ACCESS_SECRET: 'vitest-synthetic-test-only-secret-32bytes!!',
           },
         },
       },
@@ -40,6 +43,7 @@ export default defineConfig({
             NODE_ENV: 'test',
             LOG_LEVEL: 'silent',
             DATABASE_URL: 'postgresql://postgres:postgres@localhost:5433/emp_dev_test',
+            JWT_ACCESS_SECRET: 'vitest-synthetic-test-only-secret-32bytes!!',
           },
         },
       },
