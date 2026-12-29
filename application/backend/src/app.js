@@ -1,4 +1,5 @@
 import express from 'express';
+import cookieParser from 'cookie-parser';
 import { requestId } from './middleware/requestId.js';
 import { requestLogger } from './middleware/requestLogger.js';
 import { securityHeaders, corsMiddleware } from './middleware/security.js';
@@ -13,7 +14,7 @@ import config from './config/index.js';
  *
  * Middleware order (FR3):
  *   requestId → requestLogger → securityHeaders → cors →
- *   bodyParser → routes(/api/v1) → 404 → errorHandler
+ *   cookieParser → bodyParser → routes(/api/v1) → 404 → errorHandler
  */
 export function createApp() {
   const app = express();
@@ -32,6 +33,9 @@ export function createApp() {
   // Security headers (helmet) + CORS
   app.use(securityHeaders());
   app.use(corsMiddleware());
+
+  // Parses cookies so authenticate()/csrfProtection can read the auth cookies
+  app.use(cookieParser());
 
   // JSON body parser with size limit
   app.use(express.json({ limit: config.BODY_LIMIT }));

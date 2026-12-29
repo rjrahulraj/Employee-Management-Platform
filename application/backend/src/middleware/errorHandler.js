@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import { AppError } from '../utils/AppError.js';
 import { mapPrismaError } from '../utils/prismaErrors.js';
 import { sendError } from '../utils/response.js';
@@ -17,7 +18,10 @@ import config from '../config/index.js';
  */
 // eslint-disable-next-line no-unused-vars
 export function errorHandler(err, req, res, next) {
-  const requestId = req.requestId;
+  // Falls back to a freshly generated id when the requestId middleware isn't
+  // mounted (e.g. minimal test-only apps), so every error response still
+  // carries one (AC17).
+  const requestId = req.requestId ?? randomUUID();
 
   // Malformed JSON body (body-parser / express.json)
   if (err.type === 'entity.parse.failed') {
