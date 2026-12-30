@@ -10,7 +10,7 @@ import config from '../config/index.js';
 /**
  * Centralized error handler.
  *
- * Maps AppError → its own status/code, body-parser errors → 400/413,
+ * Maps AppError → its own status/code, body-parser errors → 400/413/415,
  * Prisma errors → safe mapped responses, everything else → 500 INTERNAL_ERROR.
  *
  * In production, 500 responses use a generic message; stack traces are
@@ -50,6 +50,21 @@ export function errorHandler(err, req, res, next) {
       code: err.code,
       message: err.message,
       details: err.details ?? undefined,
+      requestId,
+    });
+  }
+
+  // Other bodies the parser refuses (charset, Content-Encoding, corrupt
+  // compressed data). `expose` marks client errors created by http-errors; the
+  // parser's own message is not forwarded.
+  if (err.expose === true && (err.status === 400 || err.status === 415)) {
+    return sendError(res, {
+      status: err.status,
+      code: ERROR_CODES.VALIDATION_ERROR,
+      message:
+        err.status === HTTP_STATUS.UNSUPPORTED_MEDIA_TYPE
+          ? 'Unsupported request body charset or encoding'
+          : 'Request body could not be read',
       requestId,
     });
   }

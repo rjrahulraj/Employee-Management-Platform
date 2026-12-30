@@ -81,7 +81,7 @@ Maximum debugging iterations: 3 per feature unless explicitly authorized otherwi
 
 ### 6. Code Review
 
-Invoke `/code-review` using the appropriate reviewer:
+Invoke `/code-review` using the appropriate reviewer:fea
 
 - Backend: `backend-reviewer`
 - Frontend: `frontend-reviewer`

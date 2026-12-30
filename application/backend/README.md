@@ -91,7 +91,7 @@ All variables are documented in `.env.example`. Copy it to `.env` for local deve
 | `LOG_LEVEL` | No | `info` (`silent` in test) | Pino log level |
 | `CORS_ORIGINS` | No | _(empty)_ | Comma-separated allowed origins; empty = no cross-origin |
 | `CORS_CREDENTIALS` | No | `false` | Allow credentials in CORS responses |
-| `TRUST_PROXY` | No | `false` | Set to `true` or hop count behind an ALB |
+| `TRUST_PROXY` | No | `false` | `false`, `true` or a hop count; other values stop startup. Use the hop count (`1` for a single ALB), see Security notes |
 | `BODY_LIMIT` | No | `100kb` | Maximum JSON request body size |
 | `SHUTDOWN_TIMEOUT_MS` | No | `10000` | Milliseconds before forced exit on shutdown |
 | `DATABASE_URL` | **Yes** | — | PostgreSQL connection string (`postgresql://...`) |
@@ -105,10 +105,17 @@ All variables are documented in `.env.example`. Copy it to `.env` for local deve
 | `REFRESH_COOKIE_NAME` | No | `refreshToken` | Name of the refresh-token cookie |
 | `COOKIE_SECURE` | No | `true` in production, else `false` | Sets the cookie `Secure` attribute |
 | `COOKIE_SAME_SITE` | No | `strict` | Cookie `SameSite`; `strict` or `lax` only (`none` is rejected) |
+| `AUTH_RATE_LIMIT_WINDOW_MINUTES` | No | `15` | Rate-limit window for login and refresh, in minutes (1–1440) |
+| `LOGIN_RATE_LIMIT_MAX` | No | `10` | Login requests allowed per IP per window |
+| `REFRESH_RATE_LIMIT_MAX` | No | `30` | Refresh requests allowed per IP per window |
 
 **Security notes:**
 - Never commit `.env` or `.env.test` (both are git-ignored).
 - `CORS_ORIGINS=*` is rejected in production at startup.
+- Behind a proxy, set `TRUST_PROXY` to the number of proxy hops (`1` for a
+  single ALB). `TRUST_PROXY=true` is accepted but trusts every
+  `X-Forwarded-For` entry, so clients can spoof their IP address and bypass
+  rate limiting.
 - In test mode, `DATABASE_URL` must target a database whose name ends with `_test`.
 - No secrets belong in `.env.example`; it contains only safe placeholder values.
 
@@ -118,7 +125,7 @@ Both the access token (JWT, 15 min default) and the refresh token (opaque,
 256-bit, rotating) travel as **HttpOnly cookies** — never in response
 bodies or JS-readable storage. The access cookie is scoped to `/`; the
 refresh cookie is scoped to `/api/v1/auth` so it is only ever sent to the
-refresh/logout endpoints (added in Feature 04). Only the SHA-256 hash of a
+auth endpoints (see Login and Logout below). Only the SHA-256 hash of a
 refresh token is ever persisted (`refresh_tokens` table); rotating a token
 revokes the old one and links it to its successor, and reuse of an
 already-rotated or revoked token revokes its entire family, forcing
@@ -133,14 +140,33 @@ re-login.
   header on every unsafe-method (`POST`/`PUT`/`PATCH`/`DELETE`) request, and
   — when an `Origin` header is present — that it match the API's own origin
   or be listed in `CORS_ORIGINS`. The frontend must send this header plus
-  `credentials: include` on every mutating request. Feature 04+ mutating
-  routers must mount `csrfProtection` as their own first middleware (it is
-  deliberately not mounted as blanket `/api/v1` middleware in
-  `src/routes/index.js`, which would otherwise turn unmatched routes into
-  403s instead of 404s).
+  `credentials: include` on every mutating request. It is mounted for all of
+  `/api/v1` in `src/routes/index.js`, so feature routers do not add it again.
 - For local development with a separate frontend origin (e.g. the Vite dev
   server), set `CORS_ORIGINS` to that origin (and `CORS_CREDENTIALS=true`)
   so both CORS and the CSRF origin check pass.
+
+## Login and Logout (Feature 04)
+
+All paths are under `/api/v1/auth`. `POST` requests need the
+`X-Requested-With: XMLHttpRequest` header. Tokens are only ever sent as
+cookies, never in response bodies.
+
+| Endpoint | Requires | Success (`200`) |
+|---|---|---|
+| `POST /login` | `{ "email", "password" }` | Sets both cookies; `data.user` is `{ id, email, role }` |
+| `POST /refresh` | Refresh cookie | Sets a new access cookie and rotates the refresh cookie; `data` is `null` |
+| `POST /logout` | Nothing | Revokes the current session and clears both cookies; always succeeds, even without a valid cookie |
+| `GET /me` | Access cookie | `data` is `{ id, email, role }` |
+
+- Wrong email, wrong password and inactive account all return the same
+  `401 INVALID_CREDENTIALS`. Every refresh failure returns
+  `401 UNAUTHENTICATED`.
+- Login and refresh are rate limited per IP and return
+  `429 RATE_LIMIT_EXCEEDED`. Counters are held in memory, so they are per
+  server instance and reset on restart. Behind a proxy or load balancer, set
+  `TRUST_PROXY` to the hop count or all clients share one limit.
+- An access token issued before logout stays valid until it expires.
 
 ## Migration Rules
 

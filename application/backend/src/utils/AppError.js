@@ -40,3 +40,14 @@ export const createUnauthenticatedError = (message = 'Authentication required') 
 
 export const createForbiddenError = (message = 'Access denied') =>
   new AppError(HTTP_STATUS.FORBIDDEN, ERROR_CODES.FORBIDDEN, message);
+
+// One fixed message so login failures cannot reveal whether an account exists.
+export const createInvalidCredentialsError = () =>
+  new AppError(
+    HTTP_STATUS.UNAUTHORIZED,
+    ERROR_CODES.INVALID_CREDENTIALS,
+    'Invalid email or password',
+  );
+
+export const createRateLimitError = (message = 'Too many requests, please try again later') =>
+  new AppError(HTTP_STATUS.TOO_MANY_REQUESTS, ERROR_CODES.RATE_LIMIT_EXCEEDED, message);

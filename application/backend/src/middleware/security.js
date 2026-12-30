@@ -23,7 +23,8 @@ export function corsMiddleware() {
     },
     credentials: config.CORS_CREDENTIALS,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id'],
+    // X-Requested-With is required by csrfProtection on unsafe methods.
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id', 'X-Requested-With'],
     exposedHeaders: ['X-Request-Id'],
   });
 }
