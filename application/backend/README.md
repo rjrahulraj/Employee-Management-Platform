@@ -168,6 +168,33 @@ cookies, never in response bodies.
   `TRUST_PROXY` to the hop count or all clients share one limit.
 - An access token issued before logout stays valid until it expires.
 
+## User Management (Feature 05)
+
+All paths are under `/api/v1/users` and require the `ADMIN` role. `POST` and
+`PATCH` requests need the `X-Requested-With: XMLHttpRequest` header.
+
+A public user is `{ id, name, email, role, isActive, createdAt, updatedAt }`.
+
+| Endpoint | Input | Success |
+|---|---|---|
+| `POST /` | `{ "name", "email", "password", "role" }` | `201`; `data` is the new user |
+| `GET /` | Query `page` (default 1), `limit` (default 10, max 100), `search` | `200`; `data` is an array of users, with `meta` |
+| `GET /:id` | — | `200`; `data` is the user |
+| `PATCH /:id` | At least one of `name`, `email`, `role` | `200`; `data` is the updated user |
+| `PATCH /:id/status` | `{ "isActive": true \| false }` | `200`; `data` is the updated user |
+
+- `name` is 1–100 characters. `role` is `ADMIN` or `HR`.
+- Passwords need at least 12 characters and at most 72 UTF-8 bytes, with an
+  uppercase letter, a lowercase letter, a digit and a symbol.
+- Unsupported body fields are rejected with `400 VALIDATION_ERROR`.
+- `search` is a case-insensitive partial match on email; `%` and `_` are
+  ordinary characters.
+- `409 CONFLICT` is returned for a duplicate email, self-deactivation, and any
+  change that would leave no active administrator.
+- A role change or deactivation revokes the user's refresh sessions in the same
+  transaction. Repeating the current role or status changes nothing.
+- Users cannot be deleted; deactivate them instead.
+
 ## Migration Rules
 
 - Schema changes go through Prisma migrations only. Never edit an applied migration.
