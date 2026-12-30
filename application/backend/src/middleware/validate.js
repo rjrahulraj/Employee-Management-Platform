@@ -27,7 +27,10 @@ export function validate({ body, params, query } = {}) {
         // Replace source with parsed (stripped) value
         if (fieldPrefix === 'body') req.body = result.data;
         if (fieldPrefix === 'params') req.params = result.data;
-        if (fieldPrefix === 'query') req.query = result.data;
+        // Express 5 defines req.query as a getter, so plain assignment throws.
+        if (fieldPrefix === 'query') {
+          Object.defineProperty(req, 'query', { value: result.data, configurable: true });
+        }
       }
     }
 

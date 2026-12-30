@@ -9,12 +9,17 @@ import {
   issueRefreshToken,
   rotateRefreshToken,
   revokeFamilyByToken,
+  withUserSessionLock,
 } from './refreshToken.service.js';
 
 /**
  * Authentication business rules (Feature 04). No HTTP concerns: cookies are
  * set and cleared by the controller.
  */
+
+// bcrypt work from other logins delays this transaction's statements, so Prisma's
+// defaults (2 s to start, 5 s to finish) fail valid logins during a burst.
+const LOGIN_TRANSACTION_LIMITS = { maxWait: 10_000, timeout: 15_000 };
 
 let dummyHashPromise;
 
@@ -48,11 +53,34 @@ export async function login({ email, password }) {
   }
 
   const accessToken = await signAccessToken({ sub: user.id });
-  const { rawToken, expiresAt } = await issueRefreshToken(user.id);
+
+  // The account may have been deactivated or re-roled while bcrypt ran. Those
+  // changes revoke sessions under this lock, so re-reading and issuing under it
+  // orders this session after them. bcrypt stays outside to keep the lock short.
+  const { current, session } = await withUserSessionLock(
+    user.id,
+    async (tx) => {
+      const current = await tx.user.findUnique({
+        where: { id: user.id },
+        select: { id: true, email: true, role: true, status: true },
+      });
+
+      if (!current || current.status !== 'ACTIVE') {
+        throw createInvalidCredentialsError();
+      }
+
+      return { current, session: await issueRefreshToken(current.id, { client: tx }) };
+    },
+    LOGIN_TRANSACTION_LIMITS,
+  );
 
   return {
-    user: { id: user.id, email: user.email, role: user.role },
-    tokens: { accessToken, refreshToken: rawToken, refreshExpiresAt: expiresAt },
+    user: { id: current.id, email: current.email, role: current.role },
+    tokens: {
+      accessToken,
+      refreshToken: session.rawToken,
+      refreshExpiresAt: session.expiresAt,
+    },
   };
 }
 

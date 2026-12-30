@@ -20,16 +20,19 @@ function refreshTtlExpiresAt() {
 /**
  * Issues a new refresh token row and returns its raw value.
  * @param {string} userId
- * @param {{ familyId?: string, expiresAt?: Date }} [options]
+ * @param {{ familyId?: string, expiresAt?: Date,
+ *   client?: import('@prisma/client').Prisma.TransactionClient }} [options]
+ *   Pass the transaction as client when the insert must happen under the
+ *   session lock it holds.
  * @returns {Promise<{ rawToken: string, expiresAt: Date, familyId: string }>}
  */
-export async function issueRefreshToken(userId, { familyId, expiresAt } = {}) {
+export async function issueRefreshToken(userId, { familyId, expiresAt, client = prisma } = {}) {
   const rawToken = generateRefreshToken();
   const tokenHash = hashRefreshToken(rawToken);
   const resolvedFamilyId = familyId ?? randomUUID();
   const resolvedExpiresAt = expiresAt ?? refreshTtlExpiresAt();
 
-  await prisma.refreshToken.create({
+  await client.refreshToken.create({
     data: {
       userId,
       tokenHash,
@@ -48,13 +51,17 @@ export async function issueRefreshToken(userId, { familyId, expiresAt } = {}) {
  * UPDATE cannot see the successor inserted by a rotation that has not yet
  * committed, so that successor would stay active. The lock is per user rather
  * than per family because revokeAllUserTokens spans families, including ones
- * it could not list in advance. Each transaction takes only this one advisory
- * lock, and takes it before any row lock, so these paths cannot deadlock.
+ * it could not list in advance. A transaction takes at most one session lock,
+ * and takes it before any row lock, so these paths cannot deadlock. Work that
+ * needs a further advisory lock (user.service.js) must take it after this one
+ * and before any row lock.
  *
  * @param {string} userId
  * @param {(tx: import('@prisma/client').Prisma.TransactionClient) => Promise<any>} work
+ * @param {{ maxWait?: number, timeout?: number }} [options] - Prisma transaction
+ *   limits in milliseconds, for callers that cannot live with the defaults.
  */
-function withUserSessionLock(userId, work) {
+export function withUserSessionLock(userId, work, options = {}) {
   return prisma.$transaction(
     async (tx) => {
       // The uuid cast normalizes letter case so every caller gets the same key.
@@ -63,12 +70,17 @@ function withUserSessionLock(userId, work) {
       return work(tx);
     },
     // Statements after the lock must see what the previous holder committed.
-    { isolationLevel: 'ReadCommitted' },
+    { ...options, isolationLevel: 'ReadCommitted' },
   );
 }
 
-/** Revokes the still-active tokens matching the filter. Requires the session lock. */
-async function revokeActiveTokens(tx, where) {
+/**
+ * Revokes the still-active tokens matching the filter. Requires the session
+ * lock of the user who owns them.
+ * @param {import('@prisma/client').Prisma.TransactionClient} tx
+ * @param {import('@prisma/client').Prisma.RefreshTokenWhereInput} where
+ */
+export async function revokeActiveTokens(tx, where) {
   await tx.refreshToken.updateMany({
     where: { ...where, revokedAt: null },
     data: { revokedAt: new Date() },

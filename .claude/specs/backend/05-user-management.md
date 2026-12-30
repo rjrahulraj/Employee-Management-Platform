@@ -144,6 +144,19 @@ Use the existing User model and role definitions from Feature 02. Do not duplica
 - Deactivation and role changes revoke the affected user's active refresh-token sessions.
 - User deletion is not supported; use deactivation instead.
 
+### Approved clarifications
+These take precedence over the examples in sections 5 and 6.
+
+- **Name:** `name` is required on create (trimmed, 1–100 characters), may be updated through `PATCH /:id`, and is returned in all public user responses.
+- **Password policy:** at least 12 characters and at most 72 UTF-8 bytes, with at least one uppercase letter, one lowercase letter, one digit and one symbol.
+- **Blocked admin actions:** self-deactivation and any change that would leave no active administrator return `409 CONFLICT`.
+- **Active state:** `isActive` maps to the existing `status` column (`ACTIVE`/`INACTIVE`). No migration.
+- **Hashing:** add `hashPassword` to `src/utils/password.js`, using `BCRYPT_ROUNDS`.
+- **Unsupported fields:** rejected with `400`, not silently dropped.
+- **No-op changes:** repeating the current status or role returns `200` and changes nothing, including refresh sessions.
+- **Self-demotion:** allowed when another active administrator remains.
+- **Atomicity:** a status or role change and its session revocation happen in one transaction.
+
 ## 8. Validation and Error Handling
 - Validate IDs, request bodies, query parameters, and pagination.
 - Return `404` for users that do not exist.
