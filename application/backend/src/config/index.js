@@ -26,7 +26,11 @@ const envSchema = z
       .string()
       .default('false')
       .transform((v) => v === 'true'),
-    TRUST_PROXY: z.string().default('false'),
+    // Any other text would silently become a hop count of NaN in app.js.
+    TRUST_PROXY: z
+      .string()
+      .regex(/^(true|false|\d+)$/, 'TRUST_PROXY must be "true", "false" or a hop count')
+      .default('false'),
     BODY_LIMIT: z.string().default('100kb'),
     SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
     DATABASE_URL: z
@@ -64,6 +68,12 @@ const envSchema = z
     REFRESH_COOKIE_NAME: z.string().min(1).default('refreshToken'),
     COOKIE_SECURE: z.string().optional(),
     COOKIE_SAME_SITE: z.enum(['strict', 'lax']).default('strict'),
+
+    // --- Auth rate limiting (Feature 04), per client IP ---
+    // Capped at a day; very large values overflow the limiter's timer.
+    AUTH_RATE_LIMIT_WINDOW_MINUTES: z.coerce.number().int().positive().max(1440).default(15),
+    LOGIN_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(10),
+    REFRESH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(30),
   })
   .transform((data) => ({
     ...data,

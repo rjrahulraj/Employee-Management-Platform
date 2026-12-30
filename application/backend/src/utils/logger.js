@@ -12,6 +12,8 @@ const logger = pino({
       'req.headers.authorization',
       'req.headers.cookie',
       'req.headers["set-cookie"]',
+      // pino-http logs response headers, and Set-Cookie carries the raw tokens.
+      'res.headers["set-cookie"]',
       '*.password',
       '*.token',
       '*.refreshToken',

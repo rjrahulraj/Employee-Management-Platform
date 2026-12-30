@@ -92,6 +92,28 @@ describe('CORS middleware (AC13)', () => {
 
       expect(res.headers['access-control-allow-origin']).toBe('http://allowed.example.com');
     });
+
+    // Spec 03: state-changing requests must send X-Requested-With, so a
+    // cross-origin preflight has to allow it.
+    it('allows X-Requested-With alongside the other request headers', async () => {
+      const res = await api
+        .options('/api/v1/auth/login')
+        .set('Origin', 'http://allowed.example.com')
+        .set('Access-Control-Request-Method', 'POST')
+        .set('Access-Control-Request-Headers', 'content-type,x-requested-with');
+
+      const allowed = (res.headers['access-control-allow-headers'] ?? '')
+        .split(',')
+        .map((header) => header.trim().toLowerCase());
+      expect(allowed).toEqual(
+        expect.arrayContaining([
+          'content-type',
+          'authorization',
+          'x-request-id',
+          'x-requested-with',
+        ]),
+      );
+    });
   });
 
   describe('wildcard Access-Control-Allow-Origin is never used', () => {

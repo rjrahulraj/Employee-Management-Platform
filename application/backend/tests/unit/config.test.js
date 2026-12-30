@@ -177,6 +177,30 @@ describe('config (AC4, AC5)', () => {
     });
   });
 
+  describe('TRUST_PROXY accepts a boolean or a hop count (spec 01)', () => {
+    it.each(['true', 'false', '0', '1', '2', '10'])('accepts "%s"', async (value) => {
+      process.env.TRUST_PROXY = value;
+
+      const { default: config } = await import('../../src/config/index.js');
+
+      expect(String(config.TRUST_PROXY)).toBe(value);
+    });
+
+    it.each(['yes', 'loopback', '-1', '1.5'])('exits with code 1 for "%s"', async (value) => {
+      process.env.TRUST_PROXY = value;
+      const { exitSpy, consoleSpy } = setupExitSpies();
+
+      try {
+        await expect(import('../../src/config/index.js')).rejects.toThrow();
+        expect(exitSpy).toHaveBeenCalledWith(1);
+        expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining('Configuration error'));
+      } finally {
+        exitSpy.mockRestore();
+        consoleSpy.mockRestore();
+      }
+    });
+  });
+
   describe('invalid configuration causes process.exit(1) (AC4)', () => {
     it('exits with code 1 and logs "Configuration error" for an invalid PORT', async () => {
       process.env.PORT = 'abc';

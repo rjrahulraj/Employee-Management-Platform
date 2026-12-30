@@ -5,7 +5,7 @@ import { requestLogger } from './middleware/requestLogger.js';
 import { securityHeaders, corsMiddleware } from './middleware/security.js';
 import { notFound } from './middleware/notFound.js';
 import { errorHandler } from './middleware/errorHandler.js';
-import routes from './routes/index.js';
+import { createApiRouter } from './routes/index.js';
 import config from './config/index.js';
 
 /**
@@ -41,7 +41,7 @@ export function createApp() {
   app.use(express.json({ limit: config.BODY_LIMIT }));
 
   // Feature routes
-  app.use('/api/v1', routes);
+  app.use('/api/v1', createApiRouter());
 
   // 404 for unmatched routes
   app.use(notFound);
