@@ -46,13 +46,13 @@ function isCalendarDate(value) {
   );
 }
 
-const calendarDate = z
+export const calendarDate = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, 'Must be a date in YYYY-MM-DD format')
   .refine(isCalendarDate, 'Must be a valid calendar date');
 
 // Query values are strings; a repeated parameter arrives as an array and is rejected.
-const wholeNumber = (max) =>
+export const wholeNumber = (max) =>
   z
     .string()
     .regex(/^\d+$/, 'Must be a whole number')
