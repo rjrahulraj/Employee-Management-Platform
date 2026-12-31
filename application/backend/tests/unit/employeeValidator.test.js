@@ -269,6 +269,126 @@ describe('listEmployeesQuerySchema', () => {
   });
 });
 
+describe('listEmployeesQuerySchema: search, filters and sorting (Feature 08)', () => {
+  const parse = (query) => listEmployeesQuerySchema.safeParse(query);
+
+  it.each([
+    ['search', 'john'],
+    ['search', ''],
+    ['search', '   '],
+    ['search', '%_\\'],
+    ['search', 's'.repeat(254)],
+    ['search', `  ${'s'.repeat(254)}  `],
+    ['departmentId', DEPARTMENT_ID],
+    ['departmentId', DEPARTMENT_ID.toUpperCase()],
+    ['isActive', 'true'],
+    ['isActive', 'false'],
+    ['designation', 'd'.repeat(100)],
+    ['designation', `  ${'d'.repeat(100)}  `],
+    ['dateFrom', '2024-02-29'],
+    ['dateTo', '2024-02-29'],
+    ['sortBy', 'firstName'],
+    ['sortBy', 'lastName'],
+    ['sortBy', 'employeeCode'],
+    ['sortBy', 'dateOfJoining'],
+    ['sortBy', 'createdAt'],
+    ['sortOrder', 'asc'],
+    ['sortOrder', 'desc'],
+  ])('accepts %s = %j', (field, value) => {
+    expect(parse({ [field]: value }).success).toBe(true);
+  });
+
+  it('trims search and designation', () => {
+    const result = listEmployeesQuerySchema.parse({
+      search: '  john  ',
+      designation: '  Engineer  ',
+    });
+
+    expect(result.search).toBe('john');
+    // Matching ignores case, so the schema may or may not change it.
+    expect(result.designation.toLowerCase()).toBe('engineer');
+  });
+
+  it('lower-cases departmentId', () => {
+    const result = listEmployeesQuerySchema.parse({ departmentId: DEPARTMENT_ID.toUpperCase() });
+
+    expect(result.departmentId).toBe(DEPARTMENT_ID);
+  });
+
+  it.each(['', '   '])('treats search = %j as absent', (search) => {
+    const result = listEmployeesQuerySchema.parse({ search });
+
+    expect(result.search || undefined).toBeUndefined();
+  });
+
+  it.each([
+    ['search', 's'.repeat(255)],
+    ['search', 'a\u0000b'],
+    ['search', 'a\uD800b'],
+    ['search', ['a', 'b']],
+    ['departmentId', ''],
+    ['departmentId', 'department-id'],
+    ['departmentId', [DEPARTMENT_ID, DEPARTMENT_ID]],
+    ['isActive', ''],
+    ['isActive', 'TRUE'],
+    ['isActive', '1'],
+    ['isActive', 'yes'],
+    ['isActive', ['true', 'false']],
+    ['designation', ''],
+    ['designation', '   '],
+    ['designation', 'd'.repeat(101)],
+    ['designation', 'a\u0000b'],
+    ['designation', 'a\uD800b'],
+    ['designation', ['a', 'b']],
+    ...['dateFrom', 'dateTo'].flatMap((field) =>
+      [
+        '',
+        '2026-02-30',
+        '2025-02-29',
+        '2026-13-01',
+        '0000-01-01',
+        '2026-1-5',
+        '15-01-2026',
+        '2026-01-15T00:00:00Z',
+        ['2024-01-01', '2024-02-01'],
+      ].map((value) => [field, value]),
+    ),
+    ['sortBy', ''],
+    ['sortBy', 'email'],
+    ['sortBy', 'joiningDate'],
+    ['sortBy', 'passwordHash'],
+    ['sortBy', ['firstName', 'lastName']],
+    ['sortOrder', ''],
+    ['sortOrder', 'up'],
+    ['sortOrder', ['asc', 'desc']],
+    ['page', ''],
+    ['limit', ''],
+  ])('rejects %s = %j', (field, value) => {
+    expectFieldError(parse({ [field]: value }), field);
+  });
+
+  it('rejects dateFrom later than dateTo', () => {
+    expect(parse({ dateFrom: '2024-03-02', dateTo: '2024-03-01' }).success).toBe(false);
+  });
+
+  it('accepts equal dateFrom and dateTo', () => {
+    expect(parse({ dateFrom: '2024-03-01', dateTo: '2024-03-01' }).success).toBe(true);
+  });
+
+  it('strips unknown parameters instead of passing them on', () => {
+    const result = listEmployeesQuerySchema.parse({
+      passwordHash: 'x',
+      status: 'INACTIVE',
+      orderBy: 'email',
+      'where[status]': 'INACTIVE',
+    });
+
+    for (const key of ['passwordHash', 'status', 'orderBy', 'where[status]']) {
+      expect(result).not.toHaveProperty([key]);
+    }
+  });
+});
+
 describe('employeeIdParamsSchema', () => {
   it('accepts a UUID', () => {
     expect(employeeIdParamsSchema.parse({ id: DEPARTMENT_ID })).toEqual({ id: DEPARTMENT_ID });
