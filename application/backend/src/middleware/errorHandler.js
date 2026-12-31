@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
 import { AppError } from '../utils/AppError.js';
+import { AuditWriteError } from '../utils/AuditWriteError.js';
 import { mapPrismaError } from '../utils/prismaErrors.js';
 import { sendError } from '../utils/response.js';
 import { ERROR_CODES } from '../constants/errorCodes.js';
@@ -39,6 +40,27 @@ export function errorHandler(err, req, res, next) {
       status: HTTP_STATUS.PAYLOAD_TOO_LARGE,
       code: ERROR_CODES.PAYLOAD_TOO_LARGE,
       message: 'Request body exceeds the allowed size limit',
+      requestId,
+    });
+  }
+
+  // A failed audit write is a server fault, never the 503 or 4xx that its database
+  // cause would map to below. Only identifiers are logged: database messages can
+  // echo the values that were being written.
+  if (err instanceof AuditWriteError) {
+    logger.error(
+      {
+        requestId,
+        ...err.event,
+        errorName: err.cause?.name,
+        errorCode: err.cause?.code,
+      },
+      'Audit log write failed',
+    );
+    return sendError(res, {
+      status: HTTP_STATUS.INTERNAL_SERVER_ERROR,
+      code: ERROR_CODES.INTERNAL_ERROR,
+      message: 'An unexpected error occurred',
       requestId,
     });
   }

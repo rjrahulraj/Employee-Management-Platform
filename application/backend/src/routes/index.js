@@ -5,6 +5,7 @@ import userRoutes from './user.routes.js';
 import departmentRoutes from './department.routes.js';
 import employeeRoutes from './employee.routes.js';
 import dashboardRoutes from './dashboard.routes.js';
+import auditRoutes from './audit.routes.js';
 import { csrfProtection } from '../middleware/csrfProtection.js';
 
 /** Builds the /api/v1 router. Called once per app instance. */
@@ -26,6 +27,7 @@ export function createApiRouter() {
   router.use('/departments', departmentRoutes);
   router.use('/employees', employeeRoutes);
   router.use('/dashboard', dashboardRoutes);
+  router.use('/audit-logs', auditRoutes);
 
   return router;
 }

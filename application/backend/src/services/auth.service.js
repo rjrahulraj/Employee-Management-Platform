@@ -5,6 +5,8 @@ import config from '../config/index.js';
 import { createInvalidCredentialsError, createUnauthenticatedError } from '../utils/AppError.js';
 import { verifyPassword } from '../utils/password.js';
 import { signAccessToken } from '../utils/token.js';
+import { AUDIT_ACTIONS, AUDIT_ENTITY_TYPES } from '../constants/audit.js';
+import { recordAuditEvent } from './audit.service.js';
 import {
   issueRefreshToken,
   rotateRefreshToken,
@@ -31,8 +33,23 @@ function getDummyHash() {
 }
 
 /**
+ * Records a failed login and rejects it. Nothing identifies the account, so the
+ * record, like the response, is the same whatever the reason.
+ */
+async function rejectLogin() {
+  await recordAuditEvent({
+    action: AUDIT_ACTIONS.LOGIN_FAILED,
+    entityType: AUDIT_ENTITY_TYPES.USER,
+    outcome: 'FAILURE',
+  });
+  throw createInvalidCredentialsError();
+}
+
+/**
  * Verifies credentials and starts a new refresh-token family. Unknown email,
  * wrong password and inactive account fail identically.
+ *
+ * No session is issued unless its audit record is stored too.
  * @param {{ email: string, password: string }} credentials - already validated
  */
 export async function login({ email, password }) {
@@ -49,7 +66,7 @@ export async function login({ email, password }) {
   const passwordMatches = await verifyPassword(password, user?.passwordHash ?? dummyHash);
 
   if (!user || !passwordMatches || user.status !== 'ACTIVE') {
-    throw createInvalidCredentialsError();
+    await rejectLogin();
   }
 
   const accessToken = await signAccessToken({ sub: user.id });
@@ -57,7 +74,7 @@ export async function login({ email, password }) {
   // The account may have been deactivated or re-roled while bcrypt ran. Those
   // changes revoke sessions under this lock, so re-reading and issuing under it
   // orders this session after them. bcrypt stays outside to keep the lock short.
-  const { current, session } = await withUserSessionLock(
+  const issued = await withUserSessionLock(
     user.id,
     async (tx) => {
       const current = await tx.user.findUnique({
@@ -65,14 +82,30 @@ export async function login({ email, password }) {
         select: { id: true, email: true, role: true, status: true },
       });
 
+      // Rejected after the transaction, so that the failure record is not rolled back.
       if (!current || current.status !== 'ACTIVE') {
-        throw createInvalidCredentialsError();
+        return null;
       }
 
-      return { current, session: await issueRefreshToken(current.id, { client: tx }) };
+      const session = await issueRefreshToken(current.id, { client: tx });
+      await recordAuditEvent(
+        {
+          actorId: current.id,
+          action: AUDIT_ACTIONS.LOGIN_SUCCESS,
+          entityType: AUDIT_ENTITY_TYPES.USER,
+          entityId: current.id,
+        },
+        tx,
+      );
+      return { current, session };
     },
     LOGIN_TRANSACTION_LIMITS,
   );
+
+  if (!issued) {
+    await rejectLogin();
+  }
+  const { current, session } = issued;
 
   return {
     user: { id: current.id, email: current.email, role: current.role },
@@ -105,7 +138,17 @@ export async function refresh(rawToken) {
  * @param {string|undefined} rawToken
  */
 export async function logout(rawToken) {
-  if (rawToken) {
-    await revokeFamilyByToken(rawToken);
+  if (!rawToken) return;
+
+  // Audited after the revocation has committed: a failing audit write must never
+  // leave the session usable.
+  const userId = await revokeFamilyByToken(rawToken);
+  if (userId) {
+    await recordAuditEvent({
+      actorId: userId,
+      action: AUDIT_ACTIONS.LOGOUT,
+      entityType: AUDIT_ENTITY_TYPES.USER,
+      entityId: userId,
+    });
   }
 }

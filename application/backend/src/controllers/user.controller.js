@@ -4,7 +4,7 @@ import { HTTP_STATUS } from '../constants/httpStatus.js';
 
 /** POST /api/v1/users */
 export async function createUser(req, res) {
-  const user = await userService.createUser(req.body);
+  const user = await userService.createUser(req.body, req.user.id);
   sendSuccess(res, {
     statusCode: HTTP_STATUS.CREATED,
     message: 'User created successfully',
@@ -26,7 +26,7 @@ export async function getUser(req, res) {
 
 /** PATCH /api/v1/users/:id */
 export async function updateUser(req, res) {
-  const user = await userService.updateUser(req.params.id, req.body);
+  const user = await userService.updateUser(req.params.id, req.body, req.user.id);
   sendSuccess(res, { message: 'User updated successfully', data: user });
 }
 

@@ -3,7 +3,9 @@ import prisma from '../config/prisma.js';
 import { AppError, createNotFoundError } from '../utils/AppError.js';
 import { ERROR_CODES } from '../constants/errorCodes.js';
 import { HTTP_STATUS } from '../constants/httpStatus.js';
+import { AUDIT_ACTIONS, AUDIT_ENTITY_TYPES } from '../constants/audit.js';
 import { assertDepartmentAssignable } from './department.service.js';
+import { changedFieldsBetween, recordAuditEvent } from './audit.service.js';
 
 /**
  * Employee-management business rules (Feature 07).
@@ -11,6 +13,8 @@ import { assertDepartmentAssignable } from './department.service.js';
  * Invariant: an active employee never ends up in an inactive department. Every
  * write that could break it locks the employee row first and the department row
  * second; keeping that order everywhere avoids deadlocks.
+ *
+ * Every applied change writes its audit record in the same transaction (Feature 10).
  */
 
 // The only columns ever read for a response.
@@ -81,9 +85,17 @@ async function runWriteTransaction(work) {
   }
 }
 
+function recordEmployeeEvent(tx, actorId, action, employeeId, metadata) {
+  return recordAuditEvent(
+    { actorId, action, entityType: AUDIT_ENTITY_TYPES.EMPLOYEE, entityId: employeeId, metadata },
+    tx,
+  );
+}
+
 /**
- * Locks an employee row until the transaction ends, so that its department and
- * status cannot change between a decision and the write that depends on it.
+ * Locks an employee row until the transaction ends, so that its values cannot
+ * change between a decision and the write that depends on it. The values are
+ * returned in the form of the API input, so that they can be compared with it.
  * Raw SQL because Prisma cannot request row locks.
  *
  * @param {Prisma.TransactionClient} tx
@@ -92,7 +104,10 @@ async function runWriteTransaction(work) {
  */
 async function lockEmployee(tx, employeeId) {
   const [employee] = await tx.$queryRaw`
-    SELECT department_id AS "departmentId", status::text AS status FROM employees
+    SELECT department_id AS "departmentId", status::text AS status,
+      first_name AS "firstName", last_name AS "lastName", email, phone, designation,
+      to_char(joining_date, 'YYYY-MM-DD') AS "dateOfJoining"
+    FROM employees
     WHERE id = ${employeeId}::uuid FOR UPDATE`;
   if (!employee) {
     throw employeeNotFound();
@@ -105,16 +120,19 @@ async function lockEmployee(tx, employeeId) {
  * @param {{ employeeCode: string, firstName: string, lastName: string, email: string,
  *   phone?: string|null, departmentId: string, designation: string,
  *   dateOfJoining: string }} input - already validated
+ * @param {string} actorId - the user making the request
  * @throws {import('../utils/AppError.js').AppError} 404 for an unknown department,
  *   409 for an inactive one or a duplicate code or email
  */
-export function createEmployee({ dateOfJoining, ...fields }) {
+export function createEmployee({ dateOfJoining, ...fields }, actorId) {
   return runWriteTransaction(async (tx) => {
     await assertDepartmentAssignable(tx, fields.departmentId);
-    return tx.employee.create({
+    const created = await tx.employee.create({
       data: { ...fields, joiningDate: new Date(dateOfJoining) },
       select: PUBLIC_EMPLOYEE_SELECT,
     });
+    await recordEmployeeEvent(tx, actorId, AUDIT_ACTIONS.EMPLOYEE_CREATED, created.id);
+    return created;
   });
 }
 
@@ -239,22 +257,46 @@ export async function getEmployee(employeeId) {
  * @param {{ firstName?: string, lastName?: string, email?: string, phone?: string|null,
  *   departmentId?: string, designation?: string, dateOfJoining?: string }} changes -
  *   already validated
+ * @param {string} actorId - the user making the request
  * @throws {import('../utils/AppError.js').AppError} 404 for an unknown employee or
  *   department, 409 for an inactive department or a duplicate email
  */
-export function updateEmployee(employeeId, { dateOfJoining, ...fields }) {
+export function updateEmployee(employeeId, changes, actorId) {
+  const { dateOfJoining, ...fields } = changes;
+
   return runWriteTransaction(async (tx) => {
     const current = await lockEmployee(tx, employeeId);
+    const reassigned = Boolean(fields.departmentId) && fields.departmentId !== current.departmentId;
 
-    if (fields.departmentId && fields.departmentId !== current.departmentId) {
+    if (reassigned) {
       await assertDepartmentAssignable(tx, fields.departmentId);
     }
 
-    return tx.employee.update({
+    const updated = await tx.employee.update({
       where: { id: employeeId },
       data: { ...fields, ...(dateOfJoining && { joiningDate: new Date(dateOfJoining) }) },
       select: PUBLIC_EMPLOYEE_SELECT,
     });
+
+    if (reassigned) {
+      await recordEmployeeEvent(
+        tx,
+        actorId,
+        AUDIT_ACTIONS.EMPLOYEE_DEPARTMENT_REASSIGNED,
+        updated.id,
+        { departmentId: { from: current.departmentId, to: fields.departmentId } },
+      );
+    }
+    // The department has its own event, so it is not listed among the changed fields.
+    const changedFields = changedFieldsBetween(current, changes).filter(
+      (field) => field !== 'departmentId',
+    );
+    if (changedFields.length > 0) {
+      await recordEmployeeEvent(tx, actorId, AUDIT_ACTIONS.EMPLOYEE_UPDATED, updated.id, {
+        changedFields,
+      });
+    }
+    return updated;
   });
 }
 
@@ -262,10 +304,11 @@ export function updateEmployee(employeeId, { dateOfJoining, ...fields }) {
  * Activates or deactivates an employee. Setting the current status changes nothing.
  * @param {string} employeeId
  * @param {boolean} isActive
+ * @param {string} actorId - the user making the request
  * @throws {import('../utils/AppError.js').AppError} 404 when the employee does not
  *   exist, 409 when reactivating into an inactive department
  */
-export function setEmployeeStatus(employeeId, isActive) {
+export function setEmployeeStatus(employeeId, isActive, actorId) {
   const status = toStatus(isActive);
 
   return runWriteTransaction(async (tx) => {
@@ -283,10 +326,13 @@ export function setEmployeeStatus(employeeId, isActive) {
       await assertDepartmentAssignable(tx, current.departmentId);
     }
 
-    return tx.employee.update({
+    const updated = await tx.employee.update({
       where: { id: employeeId },
       data: { status },
       select: PUBLIC_EMPLOYEE_SELECT,
     });
+    const action = isActive ? AUDIT_ACTIONS.EMPLOYEE_ACTIVATED : AUDIT_ACTIONS.EMPLOYEE_DEACTIVATED;
+    await recordEmployeeEvent(tx, actorId, action, updated.id);
+    return updated;
   });
 }
