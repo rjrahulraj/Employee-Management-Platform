@@ -1,7 +1,9 @@
 import prisma from '../config/prisma.js';
 import { createConflictError, createNotFoundError } from '../utils/AppError.js';
 import { hashPassword } from '../utils/password.js';
+import { AUDIT_ACTIONS, AUDIT_ENTITY_TYPES } from '../constants/audit.js';
 import { revokeActiveTokens, withUserSessionLock } from './refreshToken.service.js';
+import { recordAuditEvent } from './audit.service.js';
 
 /**
  * User-management business rules (Feature 05). Duplicate emails are left to the
@@ -35,32 +37,73 @@ function escapeLikePattern(term) {
 }
 
 /**
- * Serializes every role and status change until the transaction ends. Without
- * it, two administrators could each see the other as still active and remove
- * each other at the same time.
+ * Serializes user creations and every role, status and email change until the
+ * transaction ends. Without it, two administrators could each see the other as
+ * still active and remove each other at the same time.
  *
- * Taken after the target's session lock and before any row lock. Its holder
- * never waits for another session lock, so the two cannot deadlock.
+ * Email changes are included because they lock the user row against the
+ * foreign-key check that another request's audit insert makes on its actor, so
+ * two administrators changing each other's email would otherwise deadlock.
+ *
+ * Creations are included because they hold a new email while their audit insert
+ * makes that check, so a creator whose own email is being changed to the same
+ * address would otherwise deadlock with that change.
+ *
+ * Taken after the target's session lock (a creation has none) and before any row
+ * lock or write. Its holder never waits for a session lock, so the two cannot
+ * deadlock.
  * @param {import('@prisma/client').Prisma.TransactionClient} tx
  */
 async function lockAdminChanges(tx) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('users:admin-changes', 0))`;
 }
 
+function recordUserEvent(tx, actorId, action, userId, metadata) {
+  return recordAuditEvent(
+    { actorId, action, entityType: AUDIT_ENTITY_TYPES.USER, entityId: userId, metadata },
+    tx,
+  );
+}
+
+/** Records the events of one applied change; role and status have their own. */
+async function recordUserChanges(tx, actorId, current, changes) {
+  const { role, status, ...profile } = changes;
+
+  if (role !== undefined) {
+    await recordUserEvent(tx, actorId, AUDIT_ACTIONS.USER_ROLE_UPDATED, current.id, {
+      role: { from: current.role, to: role },
+    });
+  }
+  if (Object.keys(profile).length > 0) {
+    await recordUserEvent(tx, actorId, AUDIT_ACTIONS.USER_UPDATED, current.id, {
+      changedFields: Object.keys(profile),
+    });
+  }
+  if (status !== undefined) {
+    const action =
+      status === 'ACTIVE' ? AUDIT_ACTIONS.USER_ACTIVATED : AUDIT_ACTIONS.USER_DEACTIVATED;
+    await recordUserEvent(tx, actorId, action, current.id);
+  }
+}
+
 /**
- * Applies changes to a user in one transaction, together with the revocation of
- * the user's refresh sessions when the role changes or the account is
- * deactivated. Values equal to the current ones are ignored.
+ * Applies changes to a user in one transaction, together with their audit records
+ * and the revocation of the user's refresh sessions when the role changes or the
+ * account is deactivated. Values equal to the current ones are ignored.
  *
  * @param {string} userId
  * @param {{ name?: string, email?: string, role?: string, status?: string }} requested
+ * @param {string} actorId - the administrator making the request
  */
-async function applyUserChanges(userId, requested) {
+async function applyUserChanges(userId, requested, actorId) {
   const user = await withUserSessionLock(userId, async (tx) => {
-    const affectsAccess = 'role' in requested || 'status' in requested;
-    if (affectsAccess) {
+    if ('role' in requested || 'status' in requested || 'email' in requested) {
       await lockAdminChanges(tx);
     }
+
+    // Not FOR UPDATE: that would block the foreign-key check of audit inserts naming
+    // this user as actor, and two users renaming each other could then deadlock.
+    await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId}::uuid FOR NO KEY UPDATE`;
 
     // Read after the locks, so the rules below see every earlier change.
     const current = await tx.user.findUnique({
@@ -102,6 +145,8 @@ async function applyUserChanges(userId, requested) {
       await revokeActiveTokens(tx, { userId });
     }
 
+    await recordUserChanges(tx, actorId, current, changes);
+
     return updated;
   });
 
@@ -111,12 +156,19 @@ async function applyUserChanges(userId, requested) {
 /**
  * Creates an active user.
  * @param {{ name: string, email: string, password: string, role: string }} input - already validated
+ * @param {string} actorId - the administrator making the request
  */
-export async function createUser({ name, email, password, role }) {
+export async function createUser({ name, email, password, role }, actorId) {
+  // Outside the transaction: bcrypt is slow and would keep it open.
   const passwordHash = await hashPassword(password);
-  const user = await prisma.user.create({
-    data: { name, email, passwordHash, role },
-    select: PUBLIC_USER_SELECT,
+  const user = await prisma.$transaction(async (tx) => {
+    await lockAdminChanges(tx);
+    const created = await tx.user.create({
+      data: { name, email, passwordHash, role },
+      select: PUBLIC_USER_SELECT,
+    });
+    await recordUserEvent(tx, actorId, AUDIT_ACTIONS.USER_CREATED, created.id);
+    return created;
   });
   return toPublicUser(user);
 }
@@ -166,9 +218,10 @@ export async function getUser(userId) {
  * Updates name, email and/or role. A role change revokes the user's sessions.
  * @param {string} userId
  * @param {{ name?: string, email?: string, role?: string }} changes - already validated
+ * @param {string} actorId - the administrator making the request
  */
-export function updateUser(userId, changes) {
-  return applyUserChanges(userId, changes);
+export function updateUser(userId, changes, actorId) {
+  return applyUserChanges(userId, changes, actorId);
 }
 
 /**
@@ -182,5 +235,5 @@ export async function setUserStatus(userId, isActive, actorId) {
   if (!isActive && userId === actorId) {
     throw createConflictError('You cannot deactivate your own account');
   }
-  return applyUserChanges(userId, { status: isActive ? 'ACTIVE' : 'INACTIVE' });
+  return applyUserChanges(userId, { status: isActive ? 'ACTIVE' : 'INACTIVE' }, actorId);
 }

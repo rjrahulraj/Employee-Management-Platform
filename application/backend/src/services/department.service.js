@@ -1,10 +1,16 @@
 import { Prisma } from '@prisma/client';
 import prisma from '../config/prisma.js';
 import { createConflictError, createNotFoundError } from '../utils/AppError.js';
+import { AUDIT_ACTIONS, AUDIT_ENTITY_TYPES } from '../constants/audit.js';
+import { changedFieldsBetween, recordAuditEvent } from './audit.service.js';
 
 /**
- * Department-management business rules (Feature 06).
+ * Department-management business rules (Feature 06). Every applied change writes
+ * its audit record in the same transaction (Feature 10).
  */
+
+// Each statement must see what was committed while the transaction waited for a row lock.
+const TRANSACTION_OPTIONS = { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted };
 
 // The only columns ever read for a response.
 const PUBLIC_DEPARTMENT_SELECT = {
@@ -42,8 +48,21 @@ function translateWriteError(err) {
   return err;
 }
 
+function recordDepartmentEvent(tx, actorId, action, departmentId, metadata) {
+  return recordAuditEvent(
+    {
+      actorId,
+      action,
+      entityType: AUDIT_ENTITY_TYPES.DEPARTMENT,
+      entityId: departmentId,
+      metadata,
+    },
+    tx,
+  );
+}
+
 /**
- * Locks a department row until the transaction ends and returns its status.
+ * Locks a department row until the transaction ends and returns its current values.
  * Raw SQL because Prisma cannot request row locks.
  *
  * @param {Prisma.TransactionClient} tx
@@ -53,7 +72,7 @@ function translateWriteError(err) {
  */
 async function lockDepartment(tx, departmentId, lockClause) {
   const [department] = await tx.$queryRaw`
-    SELECT is_active AS "isActive" FROM departments
+    SELECT is_active AS "isActive", name, description FROM departments
     WHERE id = ${departmentId}::uuid ${lockClause}`;
   if (!department) {
     throw departmentNotFound();
@@ -84,13 +103,18 @@ export async function assertDepartmentAssignable(tx, departmentId) {
 /**
  * Creates an active department.
  * @param {{ name: string, description?: string|null }} input - already validated
+ * @param {string} actorId - the user making the request
  */
-export async function createDepartment({ name, description }) {
+export async function createDepartment({ name, description }, actorId) {
   try {
-    return await prisma.department.create({
-      data: { name, description },
-      select: PUBLIC_DEPARTMENT_SELECT,
-    });
+    return await prisma.$transaction(async (tx) => {
+      const created = await tx.department.create({
+        data: { name, description },
+        select: PUBLIC_DEPARTMENT_SELECT,
+      });
+      await recordDepartmentEvent(tx, actorId, AUDIT_ACTIONS.DEPARTMENT_CREATED, created.id);
+      return created;
+    }, TRANSACTION_OPTIONS);
   } catch (err) {
     throw translateWriteError(err);
   }
@@ -144,14 +168,31 @@ export async function getDepartment(departmentId) {
  * Updates name and/or description.
  * @param {string} departmentId
  * @param {{ name?: string, description?: string|null }} changes - already validated
+ * @param {string} actorId - the user making the request
+ * @throws {import('../utils/AppError.js').AppError} 404 when the department does
+ *   not exist, 409 for a duplicate name
  */
-export async function updateDepartment(departmentId, changes) {
+export async function updateDepartment(departmentId, changes, actorId) {
   try {
-    return await prisma.department.update({
-      where: { id: departmentId },
-      data: changes,
-      select: PUBLIC_DEPARTMENT_SELECT,
-    });
+    return await prisma.$transaction(async (tx) => {
+      // Locked so that the recorded changes are relative to the values really replaced.
+      // Not FOR UPDATE, which would needlessly block foreign-key checks.
+      const current = await lockDepartment(tx, departmentId, Prisma.sql`FOR NO KEY UPDATE`);
+
+      const updated = await tx.department.update({
+        where: { id: departmentId },
+        data: changes,
+        select: PUBLIC_DEPARTMENT_SELECT,
+      });
+
+      const changedFields = changedFieldsBetween(current, changes);
+      if (changedFields.length > 0) {
+        await recordDepartmentEvent(tx, actorId, AUDIT_ACTIONS.DEPARTMENT_UPDATED, updated.id, {
+          changedFields,
+        });
+      }
+      return updated;
+    }, TRANSACTION_OPTIONS);
   } catch (err) {
     throw translateWriteError(err);
   }
@@ -161,10 +202,11 @@ export async function updateDepartment(departmentId, changes) {
  * Activates or deactivates a department. Setting the current status changes nothing.
  * @param {string} departmentId
  * @param {boolean} isActive
+ * @param {string} actorId - the user making the request
  * @throws {import('../utils/AppError.js').AppError} 404 when the department does
  *   not exist, 409 when active employees block deactivation
  */
-export function setDepartmentStatus(departmentId, isActive) {
+export function setDepartmentStatus(departmentId, isActive, actorId) {
   return prisma.$transaction(
     async (tx) => {
       // Locked before counting, so no assignment can slip in between the count and the update.
@@ -187,13 +229,18 @@ export function setDepartmentStatus(departmentId, isActive) {
         }
       }
 
-      return tx.department.update({
+      const updated = await tx.department.update({
         where: { id: departmentId },
         data: { isActive },
         select: PUBLIC_DEPARTMENT_SELECT,
       });
+      const action = isActive
+        ? AUDIT_ACTIONS.DEPARTMENT_ACTIVATED
+        : AUDIT_ACTIONS.DEPARTMENT_DEACTIVATED;
+      await recordDepartmentEvent(tx, actorId, action, updated.id);
+      return updated;
     },
     // The employee count must see assignments committed while this waited for the row lock.
-    { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+    TRANSACTION_OPTIONS,
   );
 }

@@ -3,6 +3,8 @@ import prisma from '../config/prisma.js';
 import config from '../config/index.js';
 import { createUnauthenticatedError } from '../utils/AppError.js';
 import { generateRefreshToken, hashRefreshToken } from '../utils/token.js';
+import { AUDIT_ACTIONS, AUDIT_ENTITY_TYPES } from '../constants/audit.js';
+import { recordAuditEvent } from './audit.service.js';
 
 /**
  * Refresh-token store: issue, rotate (with reuse detection), revoke and
@@ -97,6 +99,21 @@ async function revokeFamily({ userId, familyId }) {
 }
 
 /**
+ * Records that an already-rotated token was presented again. The presenter may be
+ * a thief, so there is no actor; the entity is the token's owner. Call only after
+ * the family revocation has committed, so that a failing write cannot undo it.
+ * @param {string} userId
+ */
+function recordTokenReuse(userId) {
+  return recordAuditEvent({
+    action: AUDIT_ACTIONS.REFRESH_TOKEN_REUSE,
+    entityType: AUDIT_ENTITY_TYPES.USER,
+    entityId: userId,
+    outcome: 'FAILURE',
+  });
+}
+
+/**
  * Rotates a refresh token: atomically claims it, issues a same-family
  * successor that inherits the parent's expiresAt, and returns the fresh
  * user (without passwordHash). Detects reuse of an already-rotated or
@@ -124,6 +141,10 @@ export async function rotateRefreshToken(rawToken) {
   // (committed, not rolled back) then reject.
   if (existing.revokedAt !== null) {
     await revokeFamily(existing);
+    // A token revoked by logout or deactivation was never rotated: not a reuse.
+    if (existing.replacedById !== null) {
+      await recordTokenReuse(existing.userId);
+    }
     throw createUnauthenticatedError();
   }
 
@@ -137,7 +158,7 @@ export async function rotateRefreshToken(rawToken) {
     throw createUnauthenticatedError();
   }
 
-  const successorRawToken = await withUserSessionLock(existing.userId, async (tx) => {
+  const { successorRawToken, reused } = await withUserSessionLock(existing.userId, async (tx) => {
     // Atomically claim the token: only succeeds if it is still active and
     // unexpired at the moment of the update (handles concurrent rotation).
     const claim = await tx.refreshToken.updateMany({
@@ -149,8 +170,13 @@ export async function rotateRefreshToken(rawToken) {
       // Per spec: losing a concurrent claim revokes the whole family (not
       // just this token), accepting a forced re-login on a rare two-tab race.
       // Returning instead of throwing lets the revocation commit.
+      const latest = await tx.refreshToken.findUnique({
+        where: { id: existing.id },
+        select: { replacedById: true },
+      });
       await revokeActiveTokens(tx, { familyId: existing.familyId });
-      return null;
+      // Lost to a rotation (a reuse), or to a plain revocation (not one).
+      return { reused: Boolean(latest?.replacedById) };
     }
 
     const nextRawToken = generateRefreshToken();
@@ -168,10 +194,13 @@ export async function rotateRefreshToken(rawToken) {
       data: { replacedById: successor.id },
     });
 
-    return nextRawToken;
+    return { successorRawToken: nextRawToken };
   });
 
   if (!successorRawToken) {
+    if (reused) {
+      await recordTokenReuse(existing.userId);
+    }
     throw createUnauthenticatedError();
   }
 
@@ -187,14 +216,25 @@ export async function rotateRefreshToken(rawToken) {
  * Revokes every active token sharing the family of the given raw token.
  * Idempotent and silent for an unknown token.
  * @param {string} rawToken
+ * @returns {Promise<string|undefined>} the owner's id when a session that was
+ *   still active (unrevoked and unexpired) has been ended by this call
  */
 export async function revokeFamilyByToken(rawToken) {
   const tokenHash = hashRefreshToken(rawToken);
   const existing = await prisma.refreshToken.findUnique({ where: { tokenHash } });
   if (!existing) {
-    return;
+    return undefined;
   }
-  await revokeFamily(existing);
+
+  const { userId, familyId } = existing;
+  return withUserSessionLock(userId, async (tx) => {
+    // Counted under the lock, so only one of two simultaneous calls sees it.
+    const active = await tx.refreshToken.count({
+      where: { familyId, revokedAt: null, expiresAt: { gt: new Date() } },
+    });
+    await revokeActiveTokens(tx, { familyId });
+    return active > 0 ? userId : undefined;
+  });
 }
 
 /**
