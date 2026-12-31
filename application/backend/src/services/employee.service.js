@@ -30,6 +30,15 @@ const PUBLIC_EMPLOYEE_SELECT = {
   updatedAt: true,
 };
 
+// API sort field to column.
+const SORT_COLUMNS = {
+  firstName: 'firstName',
+  lastName: 'lastName',
+  employeeCode: 'employeeCode',
+  dateOfJoining: 'joiningDate',
+  createdAt: 'createdAt',
+};
+
 // Each statement must see what was committed while the transaction waited for a row lock.
 const TRANSACTION_OPTIONS = { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted };
 
@@ -109,20 +118,96 @@ export function createEmployee({ dateOfJoining, ...fields }) {
   });
 }
 
+// Prisma passes these filters to ILIKE without escaping, so "%", "_" and "\" in user
+// input would otherwise act as wildcards or escapes.
+function escapeLike(value) {
+  return value.replace(/[\\%_]/g, '\\$&');
+}
+
+const toStatus = (isActive) => (isActive ? 'ACTIVE' : 'INACTIVE');
+
 /**
- * Lists employees, newest first.
- * @param {{ page: number, limit: number }} query - already validated
+ * Conditions of which at least one must hold for an employee to match a search term.
+ *
+ * The full name is not a column, and Prisma cannot filter on a concatenation. A term
+ * is part of "first last" across the separating space exactly when, for one of the
+ * term's spaces, firstName ends with what precedes it and lastName starts with what
+ * follows it. The term is trimmed, so neither side is ever empty.
+ *
+ * Names are stored trimmed and at most 100 characters long, so a split with a longer
+ * side, or a side with a space next to the separator, is skipped as it cannot match.
+ * This keeps a term full of spaces from producing hundreds of conditions.
+ *
+ * @param {string} search - trimmed and not empty
  */
-export async function listEmployees({ page, limit }) {
+function searchConditions(search) {
+  const contains = { contains: escapeLike(search), mode: 'insensitive' };
+  const conditions = [
+    { firstName: contains },
+    { lastName: contains },
+    { email: contains },
+    { employeeCode: contains },
+  ];
+
+  for (let space = search.indexOf(' '); space !== -1; space = search.indexOf(' ', space + 1)) {
+    const before = search.slice(0, space);
+    const after = search.slice(space + 1);
+    if (
+      before.length > 100 ||
+      before.endsWith(' ') ||
+      after.length > 100 ||
+      after.startsWith(' ')
+    ) {
+      continue;
+    }
+
+    conditions.push({
+      AND: [
+        { firstName: { endsWith: escapeLike(before), mode: 'insensitive' } },
+        { lastName: { startsWith: escapeLike(after), mode: 'insensitive' } },
+      ],
+    });
+  }
+
+  return conditions;
+}
+
+/**
+ * Lists employees matching every given filter, newest first unless sorted otherwise.
+ * Filtering, sorting, counting and paging all happen in the database.
+ * @param {{ page: number, limit: number, search?: string, departmentId?: string,
+ *   isActive?: boolean, designation?: string, dateFrom?: string, dateTo?: string,
+ *   sortBy: keyof typeof SORT_COLUMNS, sortOrder: 'asc'|'desc' }} query - already
+ *   validated; an empty search is ignored, the date bounds are inclusive
+ */
+export async function listEmployees(query) {
+  const { page, limit, search, departmentId, isActive } = query;
+  const { designation, dateFrom, dateTo, sortBy, sortOrder } = query;
+
+  // Shared by the page and the total, so the two cannot disagree on what matches.
+  // Prisma ignores conditions that are undefined.
+  const where = {
+    OR: search ? searchConditions(search) : undefined,
+    departmentId,
+    status: isActive === undefined ? undefined : toStatus(isActive),
+    // Without wildcards, a case-insensitive "equals" matches the whole value.
+    designation: designation && { equals: escapeLike(designation), mode: 'insensitive' },
+    joiningDate: {
+      gte: dateFrom && new Date(dateFrom),
+      lte: dateTo && new Date(dateTo),
+    },
+  };
+
   const [employees, total] = await Promise.all([
     prisma.employee.findMany({
+      where,
       select: PUBLIC_EMPLOYEE_SELECT,
       // The id breaks ties so that pages never overlap.
-      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+      orderBy: [{ [SORT_COLUMNS[sortBy]]: sortOrder }, { id: 'asc' }],
       skip: (page - 1) * limit,
       take: limit,
     }),
-    prisma.employee.count(),
+    prisma.employee.count({ where }),
   ]);
 
   return {
@@ -181,7 +266,7 @@ export function updateEmployee(employeeId, { dateOfJoining, ...fields }) {
  *   exist, 409 when reactivating into an inactive department
  */
 export function setEmployeeStatus(employeeId, isActive) {
-  const status = isActive ? 'ACTIVE' : 'INACTIVE';
+  const status = toStatus(isActive);
 
   return runWriteTransaction(async (tx) => {
     const current = await lockEmployee(tx, employeeId);

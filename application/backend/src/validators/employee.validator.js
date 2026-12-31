@@ -46,7 +46,7 @@ function isCalendarDate(value) {
   );
 }
 
-const dateOfJoining = z
+const calendarDate = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, 'Must be a date in YYYY-MM-DD format')
   .refine(isCalendarDate, 'Must be a valid calendar date');
@@ -68,7 +68,7 @@ export const createEmployeeSchema = z
     phone: phone.optional(),
     departmentId: uuid,
     designation: shortText,
-    dateOfJoining,
+    dateOfJoining: calendarDate,
   })
   .strict();
 
@@ -81,16 +81,39 @@ export const updateEmployeeSchema = z
     phone: phone.optional(),
     departmentId: uuid.optional(),
     designation: shortText.optional(),
-    dateOfJoining: dateOfJoining.optional(),
+    dateOfJoining: calendarDate.optional(),
   })
   .strict()
   .refine((body) => Object.keys(body).length > 0, 'At least one field is required');
 
 export const updateEmployeeStatusSchema = z.object({ isActive: z.boolean() }).strict();
 
-export const listEmployeesQuerySchema = z.object({
-  page: wholeNumber(MAX_PAGE).default('1'),
-  limit: wholeNumber(MAX_LIMIT).default('10'),
-});
+// Unknown parameters are stripped rather than rejected, so existing callers keep working.
+export const listEmployeesQuerySchema = z
+  .object({
+    page: wholeNumber(MAX_PAGE).default('1'),
+    limit: wholeNumber(MAX_LIMIT).default('10'),
+    // May be empty after trimming, which means "no search". No searched column is longer
+    // than the email.
+    search: text.pipe(z.string().max(254)).optional(),
+    departmentId: uuid.optional(),
+    isActive: z
+      .enum(['true', 'false'])
+      .transform((value) => value === 'true')
+      .optional(),
+    designation: shortText.optional(),
+    dateFrom: calendarDate.optional(),
+    dateTo: calendarDate.optional(),
+    // An allowlist: callers must not be able to order by an arbitrary column.
+    sortBy: z
+      .enum(['firstName', 'lastName', 'employeeCode', 'dateOfJoining', 'createdAt'])
+      .default('createdAt'),
+    sortOrder: z.enum(['asc', 'desc']).default('desc'),
+  })
+  // YYYY-MM-DD strings sort in date order.
+  .refine(({ dateFrom, dateTo }) => !dateFrom || !dateTo || dateFrom <= dateTo, {
+    message: 'Must not be later than dateTo',
+    path: ['dateFrom'],
+  });
 
 export const employeeIdParamsSchema = z.object({ id: uuid });
