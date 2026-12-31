@@ -2,6 +2,7 @@ import { Router } from 'express';
 import healthRoutes from './health.routes.js';
 import { createAuthRouter } from './auth.routes.js';
 import userRoutes from './user.routes.js';
+import departmentRoutes from './department.routes.js';
 import { csrfProtection } from '../middleware/csrfProtection.js';
 
 /** Builds the /api/v1 router. Called once per app instance. */
@@ -20,6 +21,7 @@ export function createApiRouter() {
   router.use('/health', healthRoutes);
   router.use('/auth', createAuthRouter());
   router.use('/users', userRoutes);
+  router.use('/departments', departmentRoutes);
 
   return router;
 }
