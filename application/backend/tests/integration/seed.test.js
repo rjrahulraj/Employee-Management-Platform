@@ -163,6 +163,38 @@ describe('seed script (AC13)', () => {
   });
 
   // -------------------------------------------------------------------------
+  // Department names are unique case-insensitively (Feature 06, spec section 7)
+  // -------------------------------------------------------------------------
+  describe('departments that differ from the seed only in letter case', () => {
+    it('re-runs after a case-only rename without duplicating or renaming it back', async () => {
+      runSeed();
+      const seeded = await prisma.department.findUnique({ where: { name: 'Engineering' } });
+      const renamed = await prisma.department.update({
+        where: { id: seeded.id },
+        data: { name: 'ENGINEERING', description: 'Edited after seeding' },
+      });
+
+      expect(() => runSeed()).not.toThrow();
+
+      expect(await prisma.department.count()).toBe(4);
+      expect(await prisma.department.findUnique({ where: { id: seeded.id } })).toEqual(renamed);
+    });
+
+    it('reuses an existing differently cased department for its seed employees', async () => {
+      const existing = await prisma.department.create({
+        data: { name: 'finance', description: 'Created before seeding' },
+      });
+
+      expect(() => runSeed()).not.toThrow();
+
+      expect(await prisma.department.count()).toBe(4);
+      expect(await prisma.department.findUnique({ where: { id: existing.id } })).toEqual(existing);
+      const accountant = await prisma.employee.findUnique({ where: { employeeCode: 'EMP008' } });
+      expect(accountant.departmentId).toBe(existing.id);
+    });
+  });
+
+  // -------------------------------------------------------------------------
   // Employee and department data integrity
   // -------------------------------------------------------------------------
   describe('employee and department data', () => {

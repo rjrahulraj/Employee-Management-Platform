@@ -61,11 +61,12 @@ async function main() {
 
   const deptMap = {};
   for (const dept of departments) {
-    const record = await prisma.department.upsert({
-      where: { name: dept.name },
-      update: {},
-      create: dept,
+    // Names are unique regardless of case, so an exact-match upsert would collide with a
+    // renamed or differently cased row. Existing rows are reused and never overwritten.
+    const existing = await prisma.department.findFirst({
+      where: { name: { equals: dept.name, mode: 'insensitive' } },
     });
+    const record = existing ?? (await prisma.department.create({ data: dept }));
     deptMap[dept.name] = record.id;
   }
 
