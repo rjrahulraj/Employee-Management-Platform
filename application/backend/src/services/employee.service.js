@@ -14,7 +14,7 @@ import { assertDepartmentAssignable } from './department.service.js';
  */
 
 // The only columns ever read for a response.
-const PUBLIC_EMPLOYEE_SELECT = {
+export const PUBLIC_EMPLOYEE_SELECT = {
   id: true,
   employeeCode: true,
   firstName: true,
@@ -43,7 +43,7 @@ const SORT_COLUMNS = {
 const TRANSACTION_OPTIONS = { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted };
 
 // The API names the date differently, without a time, and exposes the status as a boolean.
-function toPublicEmployee({ joiningDate, status, ...employee }) {
+export function toPublicEmployee({ joiningDate, status, ...employee }) {
   return {
     ...employee,
     dateOfJoining: joiningDate.toISOString().slice(0, 10),
