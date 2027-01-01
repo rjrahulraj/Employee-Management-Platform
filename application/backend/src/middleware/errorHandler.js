@@ -1,21 +1,36 @@
 import { randomUUID } from 'crypto';
 import { AppError } from '../utils/AppError.js';
 import { AuditWriteError } from '../utils/AuditWriteError.js';
-import { mapPrismaError } from '../utils/prismaErrors.js';
+import { isPrismaError, mapPrismaError } from '../utils/prismaErrors.js';
 import { sendError } from '../utils/response.js';
 import { ERROR_CODES } from '../constants/errorCodes.js';
 import { HTTP_STATUS } from '../constants/httpStatus.js';
 import logger from '../utils/logger.js';
 import config from '../config/index.js';
 
+// Identifiers only: database messages can echo the values of the failed query.
+function logDatabaseError(err, requestId) {
+  logger.error(
+    { requestId, errorName: err.name, errorCode: err.code ?? err.errorCode },
+    'Database operation failed',
+  );
+}
+
+// Request headers that the static file server refuses (If-Match, Range).
+const STATIC_FILE_ERRORS = Object.freeze({
+  [HTTP_STATUS.PRECONDITION_FAILED]: 'Request precondition failed',
+  [HTTP_STATUS.RANGE_NOT_SATISFIABLE]: 'Requested range cannot be satisfied',
+});
+
 /**
  * Centralized error handler.
  *
  * Maps AppError → its own status/code, body-parser errors → 400/413/415,
+ * static file errors → 412/416, undecodable path parameters → 400,
  * Prisma errors → safe mapped responses, everything else → 500 INTERNAL_ERROR.
  *
- * In production, 500 responses use a generic message; stack traces are
- * never sent in any environment (logged only).
+ * In production, 500 responses use a generic message, as do unmapped Prisma
+ * errors in every environment; stack traces are never sent (logged only).
  */
 // eslint-disable-next-line no-unused-vars
 export function errorHandler(err, req, res, next) {
@@ -91,14 +106,52 @@ export function errorHandler(err, req, res, next) {
     });
   }
 
+  if (err.expose === true && Object.hasOwn(STATIC_FILE_ERRORS, err.status)) {
+    // The file server has already set the Content-Type of the requested asset.
+    res.type('application/json');
+    return sendError(res, {
+      status: err.status,
+      code: ERROR_CODES.VALIDATION_ERROR,
+      message: STATIC_FILE_ERRORS[err.status],
+      requestId,
+    });
+  }
+
+  // The router's error for a badly percent-encoded path parameter. Its message
+  // quotes the input, so it is not forwarded.
+  if (err instanceof URIError && err.status === HTTP_STATUS.BAD_REQUEST) {
+    return sendError(res, {
+      status: HTTP_STATUS.BAD_REQUEST,
+      code: ERROR_CODES.VALIDATION_ERROR,
+      message: 'Invalid percent-encoding in the request path',
+      requestId,
+    });
+  }
+
   // Prisma errors — map to safe, non-leaking responses
   const prismaError = mapPrismaError(err);
   if (prismaError) {
+    // A server-side failure needs an operational trace; client mistakes do not.
+    if (prismaError.status >= HTTP_STATUS.INTERNAL_SERVER_ERROR) {
+      logDatabaseError(err, requestId);
+    }
     return sendError(res, {
       status: prismaError.status,
       code: prismaError.code,
       message: prismaError.message,
       details: prismaError.details ?? undefined,
+      requestId,
+    });
+  }
+
+  // Unmapped database errors (e.g. an invalid query) quote the submitted values,
+  // so neither the log nor the response may carry the message, in any environment.
+  if (isPrismaError(err)) {
+    logDatabaseError(err, requestId);
+    return sendError(res, {
+      status: HTTP_STATUS.INTERNAL_SERVER_ERROR,
+      code: ERROR_CODES.INTERNAL_ERROR,
+      message: 'An unexpected error occurred',
       requestId,
     });
   }

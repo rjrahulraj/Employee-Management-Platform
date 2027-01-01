@@ -1,7 +1,10 @@
+import { z } from 'zod';
 import config from '../config/index.js';
 import prisma from '../config/prisma.js';
 import { verifyAccessToken } from '../utils/token.js';
 import { createUnauthenticatedError } from '../utils/AppError.js';
+
+const userIdSchema = z.string().uuid();
 
 /**
  * Authentication middleware (AC12-AC14, AC17).
@@ -12,7 +15,8 @@ import { createUnauthenticatedError } from '../utils/AppError.js';
  * from the DB so role and status changes apply immediately, without
  * re-login. Every failure reason (missing/malformed/tampered/expired
  * cookie, unknown user, inactive user) produces the identical 401
- * response — no hint about which check failed.
+ * response — no hint about which check failed. A failed user lookup is not
+ * an authentication failure and is passed on as a server error.
  */
 export async function authenticate(req, res, next) {
   try {
@@ -22,16 +26,23 @@ export async function authenticate(req, res, next) {
     }
 
     let payload;
-    let user;
     try {
       payload = await verifyAccessToken(token);
-      user = await prisma.user.findUnique({
-        where: { id: payload.sub },
-        select: { id: true, name: true, email: true, role: true, status: true },
-      });
     } catch {
       throw createUnauthenticatedError();
     }
+
+    // Anything but a UUID cannot name a user, and would make the query itself fail.
+    if (!userIdSchema.safeParse(payload.sub).success) {
+      throw createUnauthenticatedError();
+    }
+
+    // Deliberately outside the catch above: a database failure is a server fault to be
+    // logged by the error handler, not an expired session.
+    const user = await prisma.user.findUnique({
+      where: { id: payload.sub },
+      select: { id: true, name: true, email: true, role: true, status: true },
+    });
 
     if (!user || user.status !== 'ACTIVE') {
       throw createUnauthenticatedError();

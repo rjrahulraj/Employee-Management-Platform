@@ -3,6 +3,25 @@ import { AppError } from './AppError.js';
 import { ERROR_CODES } from '../constants/errorCodes.js';
 import { HTTP_STATUS } from '../constants/httpStatus.js';
 
+const PRISMA_ERROR_CLASSES = [
+  Prisma.PrismaClientKnownRequestError,
+  Prisma.PrismaClientUnknownRequestError,
+  Prisma.PrismaClientRustPanicError,
+  Prisma.PrismaClientInitializationError,
+  Prisma.PrismaClientValidationError,
+];
+
+/**
+ * True for any error raised by the database client, mapped or not. Their messages
+ * can quote the values of the failed query, so they must not be logged or returned.
+ *
+ * @param {unknown} err
+ * @returns {boolean}
+ */
+export function isPrismaError(err) {
+  return PRISMA_ERROR_CLASSES.some((ErrorClass) => err instanceof ErrorClass);
+}
+
 /**
  * Maps a Prisma error to an AppError with a safe, non-leaking response.
  * Raw Prisma messages, SQL, and meta are never returned to clients.
