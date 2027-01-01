@@ -76,9 +76,12 @@ describe('authenticate middleware', () => {
 
       const malformed = await api.get('/api/v1/whoami').set('Cookie', 'accessToken=not-a-jwt');
 
-      const tampered = await api
-        .get('/api/v1/whoami')
-        .set('Cookie', accessCookieHeader(accessToken.slice(0, -2) + 'zz'));
+      // Change the first signature character: all its bits count, whereas some bits of
+      // the last one are padding, so editing the end can leave the signature intact.
+      const [head, claims, signature] = accessToken.split('.');
+      const forged = `${head}.${claims}.${signature[0] === 'A' ? 'B' : 'A'}${signature.slice(1)}`;
+
+      const tampered = await api.get('/api/v1/whoami').set('Cookie', accessCookieHeader(forged));
 
       const inactiveUser = await createUser({ status: 'INACTIVE' });
       const { header: inactiveHeader } = await sessionCookies(inactiveUser);

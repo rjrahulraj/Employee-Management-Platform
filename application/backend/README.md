@@ -91,7 +91,7 @@ All variables are documented in `.env.example`. Copy it to `.env` for local deve
 | `LOG_LEVEL` | No | `info` (`silent` in test) | Pino log level |
 | `CORS_ORIGINS` | No | _(empty)_ | Comma-separated allowed origins; empty = no cross-origin |
 | `CORS_CREDENTIALS` | No | `false` | Allow credentials in CORS responses |
-| `TRUST_PROXY` | No | `false` | `false`, `true` or a hop count; other values stop startup. Use the hop count (`1` for a single ALB), see Security notes |
+| `TRUST_PROXY` | No | `false` | `false`, `true` or a hop count; other values stop startup, as does `true` or a hop count above 5 in production. Use the hop count (`1` for a single ALB), see Security notes |
 | `BODY_LIMIT` | No | `100kb` | Maximum JSON request body size |
 | `SHUTDOWN_TIMEOUT_MS` | No | `10000` | Milliseconds before forced exit on shutdown |
 | `DATABASE_URL` | **Yes** | — | PostgreSQL connection string (`postgresql://...`) |
@@ -103,19 +103,28 @@ All variables are documented in `.env.example`. Copy it to `.env` for local deve
 | `REFRESH_TOKEN_TTL_DAYS` | No | `7` | Absolute refresh-token session lifetime in days (1–30) |
 | `ACCESS_COOKIE_NAME` | No | `accessToken` | Name of the access-token cookie |
 | `REFRESH_COOKIE_NAME` | No | `refreshToken` | Name of the refresh-token cookie |
-| `COOKIE_SECURE` | No | `true` in production, else `false` | Sets the cookie `Secure` attribute |
+| `COOKIE_SECURE` | No | `true` in production, else `false` | Sets the cookie `Secure` attribute. Only `true` or `false`; other values stop startup, as does `false` in production |
 | `COOKIE_SAME_SITE` | No | `strict` | Cookie `SameSite`; `strict` or `lax` only (`none` is rejected) |
 | `AUTH_RATE_LIMIT_WINDOW_MINUTES` | No | `15` | Rate-limit window for login and refresh, in minutes (1–1440) |
 | `LOGIN_RATE_LIMIT_MAX` | No | `10` | Login requests allowed per IP per window |
 | `REFRESH_RATE_LIMIT_MAX` | No | `30` | Refresh requests allowed per IP per window |
+| `API_DOCS_ENABLED` | No | `false` in production, else `true` | Serves the API documentation. Only `true` or `false`; other values stop startup |
+| `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD` | For seeding | — | Administrator account created by `npm run db:seed` |
+| `SEED_HR_EMAIL`, `SEED_HR_PASSWORD` | For seeding | — | HR account created by `npm run db:seed` |
+
+**Production restrictions:** startup is aborted by `CORS_ORIGINS=*`,
+`COOKIE_SECURE=false`, `TRUST_PROXY=true`, a `TRUST_PROXY` hop count above 5 or
+a placeholder or short `JWT_ACCESS_SECRET`. API documentation stays off unless `API_DOCS_ENABLED=true`.
+`.env` files are not loaded when `NODE_ENV=production`.
 
 **Security notes:**
 - Never commit `.env` or `.env.test` (both are git-ignored).
 - `CORS_ORIGINS=*` is rejected in production at startup.
 - Behind a proxy, set `TRUST_PROXY` to the number of proxy hops (`1` for a
-  single ALB). `TRUST_PROXY=true` is accepted but trusts every
-  `X-Forwarded-For` entry, so clients can spoof their IP address and bypass
-  rate limiting.
+  single ALB). `TRUST_PROXY=true` trusts every `X-Forwarded-For` entry, so
+  clients can spoof their IP address and bypass rate limiting; it is allowed in
+  development and test only. The same applies to a hop count larger than the
+  real proxy chain, so production rejects values above 5.
 - In test mode, `DATABASE_URL` must target a database whose name ends with `_test`.
 - No secrets belong in `.env.example`; it contains only safe placeholder values.
 
@@ -195,6 +204,25 @@ A public user is `{ id, name, email, role, isActive, createdAt, updatedAt }`.
   transaction. Repeating the current role or status changes nothing.
 - Users cannot be deleted; deactivate them instead.
 
+## API Documentation (Feature 11)
+
+With the server running (`npm run dev`):
+
+| URL | Content |
+|---|---|
+| `http://localhost:3000/api/docs` | Swagger UI |
+| `http://localhost:3000/api/v1/openapi.json` | OpenAPI 3.1 document |
+
+Both are public and enabled by default in development and test. In production
+they answer `404` unless `API_DOCS_ENABLED=true`.
+
+To try protected endpoints in Swagger UI, call `POST /api/v1/auth/login` first;
+the browser then sends the cookies itself. Select the `X-Requested-With` value on
+`POST` and `PATCH` operations.
+
+The document is maintained by hand in `src/docs/`. Update it together with any
+change to a route, validator or response.
+
 ## Migration Rules
 
 - Schema changes go through Prisma migrations only. Never edit an applied migration.
@@ -217,6 +245,11 @@ application/backend/
 │   │   └── httpStatus.js       # HTTP_STATUS enum
 │   ├── controllers/
 │   │   └── health.controller.js
+│   ├── docs/                   # OpenAPI 3.1 document
+│   │   ├── openapi.js          # Assembles the document
+│   │   ├── schemas.js          # Request and response schemas
+│   │   ├── helpers.js          # Shared responses, errors and access rules
+│   │   └── paths/              # Operations, one file per feature
 │   ├── middleware/
 │   │   ├── requestId.js        # Assigns/validates X-Request-Id
 │   │   ├── requestLogger.js    # pino-http structured logging
@@ -226,6 +259,7 @@ application/backend/
 │   │   └── errorHandler.js     # Centralized 4-param error handler
 │   ├── routes/
 │   │   ├── index.js            # Mounts feature routers under /api/v1
+│   │   ├── docs.routes.js      # Swagger UI and openapi.json
 │   │   └── health.routes.js
 │   ├── services/
 │   │   └── health.service.js   # DB readiness check
@@ -297,3 +331,6 @@ Returns `200` with `{ status: "ok", uptime, timestamp }`. No auth required. Suit
 GET /api/v1/health/ready
 ```
 Returns `200` with `{ status: "ready" }` when the database is reachable. Returns `503` when the DB is unavailable or times out (2 s timeout). Suitable for ALB readiness checks.
+
+`GET /health/live` and `GET /health/ready` are unversioned aliases of the two
+endpoints above, with the same behaviour and response bodies.

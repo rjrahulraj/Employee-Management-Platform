@@ -66,7 +66,8 @@ const envSchema = z
     REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(30).default(7),
     ACCESS_COOKIE_NAME: z.string().min(1).default('accessToken'),
     REFRESH_COOKIE_NAME: z.string().min(1).default('refreshToken'),
-    COOKIE_SECURE: z.string().optional(),
+    // Strict on purpose: a typo must not silently turn the Secure attribute off.
+    COOKIE_SECURE: z.enum(['true', 'false']).optional(),
     COOKIE_SAME_SITE: z.enum(['strict', 'lax']).default('strict'),
 
     // --- Auth rate limiting (Feature 04), per client IP ---
@@ -74,6 +75,9 @@ const envSchema = z
     AUTH_RATE_LIMIT_WINDOW_MINUTES: z.coerce.number().int().positive().max(1440).default(15),
     LOGIN_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(10),
     REFRESH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(30),
+
+    // --- API documentation (Feature 11) ---
+    API_DOCS_ENABLED: z.enum(['true', 'false']).optional(),
   })
   .transform((data) => ({
     ...data,
@@ -82,6 +86,11 @@ const envSchema = z
       data.COOKIE_SECURE !== undefined
         ? data.COOKIE_SECURE === 'true'
         : data.NODE_ENV === 'production',
+    // Published in production only on explicit request.
+    API_DOCS_ENABLED:
+      data.API_DOCS_ENABLED !== undefined
+        ? data.API_DOCS_ENABLED === 'true'
+        : data.NODE_ENV !== 'production',
   }));
 
 // Stock placeholder value shipped in .env.example; rejected even though it is long enough.
@@ -108,6 +117,9 @@ function getDatabaseName(url) {
   }
 }
 
+// More hops than the real proxy chain lets clients choose the IP that rate limits see.
+const MAX_PRODUCTION_PROXY_HOPS = 5;
+
 function loadConfig() {
   const result = envSchema.safeParse(process.env);
 
@@ -129,6 +141,28 @@ function loadConfig() {
       'Configuration error — startup aborted: CORS_ORIGINS=* is not allowed in production',
     );
     process.exit(1);
+  }
+
+  if (config.NODE_ENV === 'production') {
+    const unsafe = [];
+    if (!config.COOKIE_SECURE) {
+      unsafe.push('COOKIE_SECURE=false would send the auth cookies over plain HTTP');
+    }
+    // Trusting every hop lets clients spoof their IP address and evade rate limits.
+    if (config.TRUST_PROXY === 'true') {
+      unsafe.push('TRUST_PROXY=true is not allowed; set the number of proxy hops');
+    }
+    // "true" and "false" become NaN here, which is never above the limit.
+    if (Number(config.TRUST_PROXY) > MAX_PRODUCTION_PROXY_HOPS) {
+      unsafe.push(`TRUST_PROXY must not exceed ${MAX_PRODUCTION_PROXY_HOPS} proxy hops`);
+    }
+    if (unsafe.length > 0) {
+      // eslint-disable-next-line no-console
+      console.error(
+        `Configuration error — startup aborted in production:\n  ${unsafe.join('\n  ')}`,
+      );
+      process.exit(1);
+    }
   }
 
   // Test-DB guard: in test mode, the database name must end with _test

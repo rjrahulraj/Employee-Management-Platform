@@ -6,6 +6,8 @@ import { securityHeaders, corsMiddleware } from './middleware/security.js';
 import { notFound } from './middleware/notFound.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { createApiRouter } from './routes/index.js';
+import { createDocsRouter } from './routes/docs.routes.js';
+import { rootHealthRouter } from './routes/health.routes.js';
 import config from './config/index.js';
 
 /**
@@ -14,7 +16,7 @@ import config from './config/index.js';
  *
  * Middleware order (FR3):
  *   requestId → requestLogger → securityHeaders → cors →
- *   cookieParser → bodyParser → routes(/api/v1) → 404 → errorHandler
+ *   cookieParser → bodyParser → docs, /health, routes(/api/v1) → 404 → errorHandler
  */
 export function createApp() {
   const app = express();
@@ -39,6 +41,13 @@ export function createApp() {
 
   // JSON body parser with size limit
   app.use(express.json({ limit: config.BODY_LIMIT }));
+
+  // When disabled, the documentation URLs fall through to the standard 404.
+  if (config.API_DOCS_ENABLED) {
+    app.use(createDocsRouter());
+  }
+
+  app.use('/health', rootHealthRouter);
 
   // Feature routes
   app.use('/api/v1', createApiRouter());
